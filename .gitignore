@@ -18,3 +18,5 @@ clubs.json
 temp_images/
 .DS_Store
 uv.lock
+
+/events
