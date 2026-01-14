@@ -8,3 +8,13 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Environment and config
+.env
+clubs.json
+
+# Logs and temp files
+*.log
+temp_images/
+.DS_Store
+uv.lock
