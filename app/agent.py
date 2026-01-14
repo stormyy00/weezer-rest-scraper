@@ -7,7 +7,14 @@ from app.extract.ocr import extract_ocr_text
 from app.extract.vision import interpret_flyer_images
 from app.extract.event_extractor import extract_event_from_post
 from app.dedupe import check_duplicate
-from app.memory import get_all_raw_posts, add_event, get_stats
+from app.memory import (
+    get_all_raw_posts,
+    add_event,
+    get_stats,
+    get_all_events,
+    get_all_organizations,
+    update_organization_stats
+)
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +108,10 @@ def execute_full_pipeline() -> Dict:
                 stats["errors"] += 1
                 continue
 
+        # NEW: Update organization statistics after pipeline runs
+        logger.info("Updating organization statistics...")
+        update_organization_statistics()
+
         # Final stats
         end_time = datetime.now()
         duration = (end_time - start_time).total_seconds()
@@ -126,3 +137,46 @@ def execute_full_pipeline() -> Dict:
         stats["error"] = str(e)
         stats["end_time"] = datetime.now().isoformat()
         return stats
+
+
+def update_organization_statistics():
+    """Update organization stats based on current RAW_POSTS and EVENTS"""
+    from collections import defaultdict
+
+    logger.info("Updating organization statistics...")
+
+    # Count posts per handle
+    posts_by_handle = defaultdict(int)
+    last_post_times = {}
+
+    for post in get_all_raw_posts():
+        handle = post['handle']
+        posts_by_handle[handle] += 1
+
+        # Track most recent post time
+        post_time = post.get('posted_at')
+        if post_time:
+            if handle not in last_post_times or post_time > last_post_times[handle]:
+                last_post_times[handle] = post_time
+
+    # Count events per club (club field = Instagram handle)
+    events_by_handle = defaultdict(int)
+    for event in get_all_events():
+        handle = event['club']
+        events_by_handle[handle] += 1
+
+    # Update organization stats
+    for org in get_all_organizations():
+        handle = org['instagram_handle']
+        total_posts = posts_by_handle.get(handle, 0)
+        total_events = events_by_handle.get(handle, 0)
+        last_post_at = last_post_times.get(handle)
+
+        update_organization_stats(
+            handle=handle,
+            total_posts=total_posts,
+            total_events=total_events,
+            last_post_at=last_post_at
+        )
+
+    logger.info(f"Updated stats for {len(get_all_organizations())} organizations")

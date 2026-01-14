@@ -15,6 +15,12 @@ async def lifespan(app: FastAPI):
     """Lifespan event handler for startup/shutdown"""
     # Startup
     logging.info("Starting up application...")
+
+    # Sync organizations from clubs.json
+    from app.memory import sync_organizations_from_config
+    sync_organizations_from_config()
+
+    # Start scheduler (will run pipeline and discovery immediately)
     start_scheduler()
     yield
     # Shutdown

@@ -6,7 +6,7 @@ import json
 import uuid
 
 from app.config import Config
-from app.memory import Event
+from app.memory import Event, get_organization_id_by_handle
 
 logger = logging.getLogger(__name__)
 
@@ -188,6 +188,9 @@ Return ONLY valid JSON, no additional text.
         if confidence.get("location", 0) < Config.MIN_CONFIDENCE_THRESHOLD:
             location = None
 
+        # NEW: Look up organization UUID by handle
+        organization_id = get_organization_id_by_handle(club_handle)
+
         event = Event(
             id=f"evt_{uuid.uuid4().hex[:12]}",
             title=title,
@@ -196,6 +199,7 @@ Return ONLY valid JSON, no additional text.
             location=location,
             description=extracted.get("description"),
             club=club_handle,
+            organization_id=organization_id,  # NEW: UUID reference
             post_url=post_url,
             image_urls=image_urls,
             confidence=confidence,

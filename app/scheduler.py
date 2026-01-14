@@ -23,25 +23,56 @@ def run_agent_pipeline():
     except Exception as e:
         logger.error(f"Scheduled pipeline failed: {e}", exc_info=True)
 
+
+def run_org_discovery():
+    """
+    Scheduled organization discovery job
+    """
+    from app.ingest.highlanderlink import discover_instagram_handles
+    from app.memory import add_discovered_org
+
+    logger.info("=== Scheduled org discovery starting ===")
+    try:
+        discovered = discover_instagram_handles()
+
+        # Add to memory with "pending" status
+        for org in discovered:
+            add_discovered_org(org.to_dict())
+
+        with_instagram = [o for o in discovered if o.instagram_handle]
+        logger.info(f"Discovery complete: {len(discovered)} orgs, {len(with_instagram)} with Instagram")
+
+    except Exception as e:
+        logger.error(f"Scheduled discovery failed: {e}", exc_info=True)
+
 def start_scheduler():
     """Start the background scheduler"""
     if scheduler.running:
         logger.warning("Scheduler already running")
         return
 
-    # Add job to run every N hours
+    # Job 1: Instagram pipeline (every 24 hours)
     scheduler.add_job(
         func=run_agent_pipeline,
         trigger=IntervalTrigger(hours=Config.SCHEDULER_INTERVAL_HOURS),
         id='agent_pipeline',
         name='Instagram Event Extraction Pipeline',
-        replace_existing=True,
-        next_run_time=datetime.now()  # Run immediately on startup
+        replace_existing=True
+    )
+
+    # Job 2: Organization discovery (weekly)
+    scheduler.add_job(
+        func=run_org_discovery,
+        trigger=IntervalTrigger(days=7),
+        id='org_discovery',
+        name='HighlanderLink Organization Discovery',
+        replace_existing=True
+        # Note: Will run weekly starting from first scheduled time (not immediately on startup)
     )
 
     scheduler.start()
     logger.info(
-        f"Scheduler started - will run every {Config.SCHEDULER_INTERVAL_HOURS}h"
+        f"Scheduler started with 2 jobs: instagram_pipeline ({Config.SCHEDULER_INTERVAL_HOURS}h), org_discovery (weekly)"
     )
 
 def stop_scheduler():
