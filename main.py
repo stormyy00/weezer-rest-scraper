@@ -1,2 +1,37 @@
-def main():
-    print("Hello, World!")
+from fastapi import FastAPI
+from contextlib import asynccontextmanager
+import logging
+
+from app.scheduler import start_scheduler, stop_scheduler
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Lifespan event handler for startup/shutdown"""
+    # Startup
+    logging.info("Starting up application...")
+    start_scheduler()
+    yield
+    # Shutdown
+    logging.info("Shutting down application...")
+    stop_scheduler()
+
+app = FastAPI(
+    title="DJ Event Extractor API",
+    description="Extract structured event data from Instagram posts",
+    version="0.1.0",
+    lifespan=lifespan
+)
+
+# Import routes
+from app import routes
+app.include_router(routes.router, prefix="/api")
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8000)

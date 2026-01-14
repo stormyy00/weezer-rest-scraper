@@ -1,0 +1,140 @@
+import instaloader
+from datetime import datetime, timedelta
+from typing import List
+import logging
+
+from app.memory import RawPost, add_raw_post
+from app.config import Config
+
+logger = logging.getLogger(__name__)
+
+class InstagramIngester:
+    """Fetch posts from Instagram using Instaloader"""
+
+    def __init__(self):
+        self.loader = instaloader.Instaloader(
+            download_pictures=False,  # We'll handle images separately
+            download_videos=False,
+            download_video_thumbnails=False,
+            download_geotags=False,
+            download_comments=False,
+            save_metadata=False,
+            compress_json=False,
+        )
+        # Note: Instaloader works without login but is rate-limited
+        # For production, consider adding login capability
+
+    def fetch_posts_from_handle(
+        self,
+        handle: str,
+        max_posts: int = 10,
+        days_back: int = 7
+    ) -> List[RawPost]:
+        """
+        Fetch recent posts from a single Instagram handle
+
+        Args:
+            handle: Instagram username (without @)
+            max_posts: Maximum number of posts to fetch
+            days_back: Only fetch posts from last N days
+
+        Returns:
+            List of RawPost objects
+        """
+        posts = []
+        cutoff_date = datetime.now() - timedelta(days=days_back)
+
+        try:
+            profile = instaloader.Profile.from_username(
+                self.loader.context,
+                handle
+            )
+
+            for idx, post in enumerate(profile.get_posts()):
+                if idx >= max_posts:
+                    break
+
+                # Skip posts older than cutoff
+                if post.date < cutoff_date:
+                    break
+
+                # Extract media URLs
+                media_urls = []
+                if post.typename == "GraphImage":
+                    media_urls = [post.url]
+                elif post.typename == "GraphSidecar":
+                    # Multiple images
+                    media_urls = [node.display_url for node in post.get_sidecar_nodes()]
+                elif post.typename == "GraphVideo":
+                    # For videos, use thumbnail
+                    media_urls = [post.url]
+
+                # Construct post URL
+                post_url = f"https://instagram.com/p/{post.shortcode}"
+
+                # Create RawPost
+                raw_post = RawPost(
+                    id=f"ig_{handle}_{post.shortcode}",
+                    platform="instagram",
+                    handle=handle,
+                    caption=post.caption or "",
+                    media_urls=media_urls,
+                    posted_at=post.date,
+                    raw={
+                        "shortcode": post.shortcode,
+                        "likes": post.likes,
+                        "typename": post.typename,
+                        "is_video": post.is_video,
+                        "url": post.url,
+                        "post_url": post_url,  # Store for later use
+                    }
+                )
+
+                posts.append(raw_post)
+                logger.info(f"Fetched post {post.shortcode} from @{handle}")
+
+            logger.info(f"Fetched {len(posts)} posts from @{handle}")
+
+        except instaloader.exceptions.ProfileNotExistsException:
+            logger.error(f"Instagram profile @{handle} does not exist")
+        except instaloader.exceptions.ConnectionException as e:
+            logger.error(f"Connection error fetching @{handle}: {e}")
+        except Exception as e:
+            logger.error(f"Unexpected error fetching @{handle}: {e}")
+
+        return posts
+
+    def fetch_all_configured_handles(self) -> int:
+        """
+        Fetch posts from all configured handles and store in memory
+
+        Returns:
+            Number of posts fetched
+        """
+        total_fetched = 0
+
+        for handle in Config.INSTAGRAM_HANDLES:
+            logger.info(f"Fetching posts from @{handle}...")
+            posts = self.fetch_posts_from_handle(
+                handle,
+                max_posts=Config.MAX_POSTS_PER_HANDLE,
+                days_back=Config.DAYS_BACK
+            )
+
+            # Add to memory
+            for post in posts:
+                add_raw_post(post)
+                total_fetched += 1
+
+        logger.info(f"Total posts fetched: {total_fetched}")
+        return total_fetched
+
+def ingest_instagram_posts() -> int:
+    """
+    Main entry point for Instagram ingestion
+
+    Returns:
+        Number of posts fetched
+    """
+    ingester = InstagramIngester()
+    return ingester.fetch_all_configured_handles()
