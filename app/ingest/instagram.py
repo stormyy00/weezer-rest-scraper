@@ -5,8 +5,10 @@ import logging
 
 from app.memory import RawPost, add_raw_post
 from app.config import Config
+from app import db
 
 logger = logging.getLogger(__name__)
+
 
 class InstagramIngester:
     """Fetch posts from Instagram using Instaloader"""
@@ -25,10 +27,7 @@ class InstagramIngester:
         # For production, consider adding login capability
 
     def fetch_posts_from_handle(
-        self,
-        handle: str,
-        max_posts: int = 10,
-        days_back: int = 7
+        self, handle: str, max_posts: int = 10, days_back: int = 7
     ) -> List[RawPost]:
         """
         Fetch recent posts from a single Instagram handle
@@ -45,10 +44,7 @@ class InstagramIngester:
         cutoff_date = datetime.now() - timedelta(days=days_back)
 
         try:
-            profile = instaloader.Profile.from_username(
-                self.loader.context,
-                handle
-            )
+            profile = instaloader.Profile.from_username(self.loader.context, handle)
 
             for idx, post in enumerate(profile.get_posts()):
                 if idx >= max_posts:
@@ -87,7 +83,7 @@ class InstagramIngester:
                         "is_video": post.is_video,
                         "url": post.url,
                         "post_url": post_url,  # Store for later use
-                    }
+                    },
                 )
 
                 posts.append(raw_post)
@@ -106,28 +102,33 @@ class InstagramIngester:
 
     def fetch_all_configured_handles(self) -> int:
         """
-        Fetch posts from all configured handles and store in memory
+        Fetch posts from all approved organization handles and store in database
 
         Returns:
             Number of posts fetched
         """
         total_fetched = 0
+        handles = db.get_approved_organization_handles()
 
-        for handle in Config.INSTAGRAM_HANDLES:
+        if not handles:
+            logger.warning("No approved organization handles found")
+            return total_fetched
+
+        for handle in handles:
             logger.info(f"Fetching posts from @{handle}...")
             posts = self.fetch_posts_from_handle(
                 handle,
                 max_posts=Config.MAX_POSTS_PER_HANDLE,
-                days_back=Config.DAYS_BACK
+                days_back=Config.DAYS_BACK,
             )
 
-            # Add to memory
             for post in posts:
                 add_raw_post(post)
                 total_fetched += 1
 
         logger.info(f"Total posts fetched: {total_fetched}")
         return total_fetched
+
 
 def ingest_instagram_posts() -> int:
     """

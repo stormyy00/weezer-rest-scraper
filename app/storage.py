@@ -8,26 +8,19 @@ import httpx
 import logging
 from typing import Optional
 from pathlib import Path
+from app.config import Config
 
 logger = logging.getLogger(__name__)
-
-# R2 Configuration from environment
-R2_ACCOUNT_ID = os.getenv("R2_ACCOUNT_ID")
-R2_ACCESS_KEY_ID = os.getenv("R2_ACCESS_KEY_ID")
-R2_SECRET_ACCESS_KEY = os.getenv("R2_SECRET_ACCESS_KEY")
-R2_BUCKET_NAME = os.getenv("R2_BUCKET_NAME", "flyers")
-R2_PUBLIC_URL = os.getenv("R2_PUBLIC_URL")  # Optional: custom public domain
-
 
 class R2Storage:
     """Cloudflare R2 Storage client (S3-compatible)"""
 
     def __init__(self, bucket_name: Optional[str] = None):
-        self.bucket_name = bucket_name or R2_BUCKET_NAME
-        self.account_id = R2_ACCOUNT_ID
-        self.access_key_id = R2_ACCESS_KEY_ID
-        self.secret_access_key = R2_SECRET_ACCESS_KEY
-        self.public_url = R2_PUBLIC_URL
+        self.bucket_name = bucket_name or Config.R2_BUCKET_NAME 
+        self.account_id = Config.R2_ACCOUNT_ID
+        self.access_key_id = Config.R2_ACCESS_KEY_ID
+        self.secret_access_key = Config.R2_SECRET_ACCESS_KEY
+        self.public_url = Config.R2_PUBLIC_URL
 
         # Validate credentials
         if not all([self.account_id, self.access_key_id, self.secret_access_key]):

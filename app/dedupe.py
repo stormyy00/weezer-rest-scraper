@@ -2,9 +2,10 @@ from datetime import datetime, timedelta
 from typing import Optional
 import logging
 
-from app.memory import Event, get_events_by_club
+from app.memory import Event, get_events_by_organization
 
 logger = logging.getLogger(__name__)
+
 
 class Deduplicator:
     """Detect and prevent duplicate events"""
@@ -26,15 +27,15 @@ class Deduplicator:
         Returns:
             Tuple of (is_duplicate, matching_event_id)
         """
-        # Get existing events from same club
-        existing_events = get_events_by_club(new_event.club)
+        # Get existing events from same organization
+        existing_events = get_events_by_organization(new_event.organization)
 
         for existing in existing_events:
             if self._events_match(new_event, existing):
                 logger.info(
                     f"Duplicate detected: {new_event.title} matches {existing['id']}"
                 )
-                return True, existing['id']
+                return True, existing["id"]
 
         return False, None
 
@@ -43,7 +44,7 @@ class Deduplicator:
         Determine if two events are duplicates
 
         Strategy:
-        1. Must be from same club (already filtered)
+        1. Must be from same organization (already filtered)
         2. Dates must match within time window (if both have dates)
         3. Titles must be similar (if both have titles)
         4. Locations must match (if both have locations)
@@ -52,20 +53,17 @@ class Deduplicator:
 
         # Check dates
         date_match = self._dates_match(
-            event1_dict.get("start_at"),
-            event2_dict.get("start_at")
+            event1_dict.get("start_at"), event2_dict.get("start_at")
         )
 
         # Check titles
         title_match = self._titles_match(
-            event1_dict.get("title"),
-            event2_dict.get("title")
+            event1_dict.get("title"), event2_dict.get("title")
         )
 
         # Check locations
         location_match = self._locations_match(
-            event1_dict.get("location"),
-            event2_dict.get("location")
+            event1_dict.get("location"), event2_dict.get("location")
         )
 
         # Scoring logic: need at least 2 matches to consider duplicate
@@ -122,9 +120,7 @@ class Deduplicator:
         return similarity > 0.6  # 60% word overlap
 
     def _locations_match(
-        self,
-        location1: Optional[str],
-        location2: Optional[str]
+        self, location1: Optional[str], location2: Optional[str]
     ) -> bool:
         """Check if locations match"""
         if location1 is None or location2 is None:
@@ -136,6 +132,7 @@ class Deduplicator:
 
         # Exact match or one contains the other
         return loc1 == loc2 or loc1 in loc2 or loc2 in loc1
+
 
 def check_duplicate(event: Event) -> tuple[bool, Optional[str]]:
     """

@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 
 genai.configure(api_key=Config.GEMINI_API_KEY)
 
+
 class EventExtractor:
     """Extract structured event data using LLM"""
 
@@ -21,20 +22,20 @@ class EventExtractor:
     def extract_event(
         self,
         post_id: str,
-        club_handle: str,
+        organization_handle: str,
         caption: str,
         ocr_texts: Dict[str, str],  # URL -> text
         vision_results: list[Dict],
         posted_at: datetime,
         post_url: str,
-        image_urls: list[str]
+        image_urls: list[str],
     ) -> Optional[Event]:
         """
         Extract structured event from post data
 
         Args:
             post_id: Unique post identifier
-            club_handle: Instagram handle of the club
+            organization_handle: Instagram handle of the organization
             caption: Instagram caption text
             ocr_texts: OCR extracted text from images
             vision_results: Vision API interpretations
@@ -48,11 +49,11 @@ class EventExtractor:
         try:
             # Build comprehensive prompt
             extraction_prompt = self._build_extraction_prompt(
-                club_handle=club_handle,
+                organization_handle=organization_handle,
                 caption=caption,
                 ocr_texts=ocr_texts,
                 vision_results=vision_results,
-                posted_at=posted_at
+                posted_at=posted_at,
             )
 
             # Call Gemini
@@ -72,13 +73,15 @@ class EventExtractor:
             # Validate and create Event
             event = self._create_event_from_extraction(
                 post_id=post_id,
-                club_handle=club_handle,
+                organization_handle=organization_handle,
                 extracted=extracted,
                 post_url=post_url,
-                image_urls=image_urls
+                image_urls=image_urls,
             )
 
-            logger.info(f"Extracted event: {event.title} (confidence: {event.confidence})")
+            logger.info(
+                f"Extracted event: {event.title} (confidence: {event.confidence})"
+            )
             return event
 
         except json.JSONDecodeError as e:
@@ -90,19 +93,21 @@ class EventExtractor:
 
     def _build_extraction_prompt(
         self,
-        club_handle: str,
+        organization_handle: str,
         caption: str,
         ocr_texts: Dict[str, str],
         vision_results: list[Dict],
-        posted_at: datetime
+        posted_at: datetime,
     ) -> str:
         """Build comprehensive extraction prompt"""
 
         # Combine OCR texts
-        combined_ocr = "\n\n".join([
-            f"Image {idx+1} OCR:\n{text}"
-            for idx, text in enumerate(ocr_texts.values())
-        ])
+        combined_ocr = "\n\n".join(
+            [
+                f"Image {idx + 1} OCR:\n{text}"
+                for idx, text in enumerate(ocr_texts.values())
+            ]
+        )
 
         # Format vision results
         vision_summary = json.dumps(vision_results, indent=2)
@@ -118,7 +123,7 @@ You are an event extraction specialist. Extract structured event information fro
 5. Confidence scores: 0.0-1.0 where 1.0 = absolutely certain
 
 **Post Context:**
-- Club/Venue: @{club_handle}
+- Club/Venue: @{organization_handle}
 - Posted At: {posted_at.isoformat()}
 - Current Date (for reference): {datetime.now().isoformat()}
 
@@ -165,10 +170,10 @@ Return ONLY valid JSON, no additional text.
     def _create_event_from_extraction(
         self,
         post_id: str,
-        club_handle: str,
+        organization_handle: str,
         extracted: Dict,
         post_url: str,
-        image_urls: list[str]
+        image_urls: list[str],
     ) -> Event:
         """Create Event object from extracted data"""
 
@@ -189,31 +194,30 @@ Return ONLY valid JSON, no additional text.
             location = None
 
         # NEW: Look up organization UUID by handle
-        organization_id = get_organization_id_by_handle(club_handle)
+        organization_id = get_organization_id_by_handle(organization_handle)
 
         event = Event(
-            id=f"evt_{uuid.uuid4().hex[:12]}",
+            id=str(uuid.uuid4()),
             title=title,
             start_at=start_at,
             end_at=extracted.get("end_at"),
             location=location,
             description=extracted.get("description"),
-            club=club_handle,
-            organization_id=organization_id,  # NEW: UUID reference
+            organization=organization_handle,
+            organization_id=organization_id,
             post_url=post_url,
             image_urls=image_urls,
             confidence=confidence,
             evidence=extracted.get("evidence", {}),
             sources=[post_id],
-            created_at=datetime.now().isoformat()
+            created_at=datetime.now().isoformat(),
         )
 
         return event
 
+
 def extract_event_from_post(
-    post_data: Dict,
-    ocr_texts: Dict[str, str],
-    vision_results: list[Dict]
+    post_data: Dict, ocr_texts: Dict[str, str], vision_results: list[Dict]
 ) -> Optional[Event]:
     """
     Main entry point for event extraction
@@ -230,11 +234,11 @@ def extract_event_from_post(
 
     return extractor.extract_event(
         post_id=post_data["id"],
-        club_handle=post_data["handle"],
+        organization_handle=post_data["handle"],
         caption=post_data["caption"],
         ocr_texts=ocr_texts,
         vision_results=vision_results,
         posted_at=datetime.fromisoformat(post_data["posted_at"]),
         post_url=post_data["raw"]["post_url"],
-        image_urls=post_data["media_urls"]
+        image_urls=post_data["media_urls"],
     )

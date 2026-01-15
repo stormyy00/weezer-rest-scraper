@@ -1,0 +1,133 @@
+"""
+LLM client with automatic fallback support for OpenRouter and Gemini
+"""
+import logging
+from typing import Optional, List, Dict, Any
+import google.generativeai as genai
+from openai import OpenAI
+from app.config import Config
+
+logger = logging.getLogger(__name__)
+
+
+class LLMClient:
+    """Multi-provider LLM client with automatic fallback"""
+
+    def __init__(self):
+        self.current_model_index = 0
+        self.models = Config.LLM_MODELS
+        self._validate_models()
+
+    def _validate_models(self):
+        """Ensure at least one model has a valid API key"""
+        for model_config in self.models:
+            api_key_env = model_config["api_key_env"]
+            if api_key_env == "OPENROUTER_API_KEY" and Config.OPENROUTER_API_KEY:
+                return
+            if api_key_env == "GEMINI_API_KEY" and Config.GEMINI_API_KEY:
+                return
+        raise ValueError("No valid API keys found for any configured LLM model")
+
+    def _get_api_key(self, model_config: dict) -> Optional[str]:
+        """Get API key for a model config"""
+        if model_config["api_key_env"] == "OPENROUTER_API_KEY":
+            return Config.OPENROUTER_API_KEY
+        elif model_config["api_key_env"] == "GEMINI_API_KEY":
+            return Config.GEMINI_API_KEY
+        return None
+
+    def _call_openrouter(
+        self, model: str, api_key: str, prompt: str, **kwargs
+    ) -> Optional[str]:
+        """Call OpenRouter API"""
+        try:
+            client = OpenAI(
+                base_url="https://openrouter.ai/api/v1", api_key=api_key
+            )
+
+            response = client.chat.completions.create(
+                model=model,
+                messages=[{"role": "user", "content": prompt}],
+                **kwargs
+            )
+
+            return response.choices[0].message.content
+
+        except Exception as e:
+            logger.error(f"OpenRouter API error for model {model}: {e}")
+            return None
+
+    def _call_gemini(
+        self, model: str, api_key: str, prompt: str, **kwargs
+    ) -> Optional[str]:
+        """Call Google Gemini API"""
+        try:
+            genai.configure(api_key=api_key)
+            gemini_model = genai.GenerativeModel(model)
+            response = gemini_model.generate_content(prompt, **kwargs)
+            return response.text
+
+        except Exception as e:
+            logger.error(f"Gemini API error for model {model}: {e}")
+            return None
+
+    def generate(self, prompt: str, **kwargs) -> str:
+        """
+        Generate text with automatic fallback to next model on failure
+
+        Args:
+            prompt: Text prompt
+            **kwargs: Additional provider-specific arguments
+
+        Returns:
+            Generated text
+
+        Raises:
+            RuntimeError: If all models fail
+        """
+        errors = []
+
+        for i, model_config in enumerate(self.models):
+            api_key = self._get_api_key(model_config)
+            if not api_key:
+                logger.debug(
+                    f"Skipping model {model_config['model']} - no API key configured"
+                )
+                continue
+
+            provider = model_config["provider"]
+            model = model_config["model"]
+
+            logger.info(
+                f"Attempting LLM generation with {provider}/{model} (attempt {i + 1}/{len(self.models)})"
+            )
+
+            try:
+                if provider == "openrouter":
+                    result = self._call_openrouter(model, api_key, prompt, **kwargs)
+                elif provider == "gemini":
+                    result = self._call_gemini(model, api_key, prompt, **kwargs)
+                else:
+                    logger.warning(f"Unknown provider: {provider}")
+                    continue
+
+                if result:
+                    if i > 0:
+                        logger.info(
+                            f"Successfully failed over to {provider}/{model} after {i} failed attempts"
+                        )
+                    return result
+                else:
+                    errors.append(f"{provider}/{model}: returned empty result")
+
+            except Exception as e:
+                error_msg = f"{provider}/{model}: {str(e)}"
+                errors.append(error_msg)
+                logger.warning(f"Model failed: {error_msg}")
+                continue
+
+        # All models failed
+        error_summary = "\n".join(errors)
+        raise RuntimeError(
+            f"All LLM models failed. Errors:\n{error_summary}"
+        )

@@ -7,15 +7,45 @@ from dotenv import load_dotenv
 # Load environment variables
 load_dotenv()
 
+
 class Config:
     """Application configuration"""
 
     # DATABASE settings
     DATABASE_URL: str = os.getenv("DATABASE_URL", "")
 
-    # Gemini API
+    # LLM API Configuration
+    OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "")
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
-    GEMINI_MODEL: str = "gemini-2.5-flash-lite"
+
+    # Model fallback configuration (in priority order)
+    LLM_MODELS: List[dict] = [
+        { 
+            "provider": "openrouter",
+            "model": "openai/gpt-oss-120b:free",
+            "api_key_env": "OPENROUTER_API_KEY"
+        },
+        {
+            "provider": "openrouter",
+            "model": "moonshotai/kimi-k2:free",
+            "api_key_env": "OPENROUTER_API_KEY"
+        },
+        {
+            "provider": "openrouter",
+            "model": "meta-llama/llama-3.1-405b-instruct:free",
+            "api_key_env": "OPENROUTER_API_KEY"
+        },
+        # {
+        #     "provider": "gemini",
+        #     "model": "gemini-2.0-flash-exp",
+        #     "api_key_env": "GEMINI_API_KEY"
+        # },
+        # {
+        #     "provider": "gemini",
+        #     "model": "gemini-1.5-flash",
+        #     "api_key_env": "GEMINI_API_KEY"
+        # }
+    ]
 
     # Paths
     PROJECT_ROOT: Path = Path(__file__).parent.parent
@@ -24,14 +54,14 @@ class Config:
 
     # Instagram settings
     INSTAGRAM_HANDLES: List[str] = []
-    MAX_POSTS_PER_HANDLE: int = 10
-    DAYS_BACK: int = 7
+    MAX_POSTS_PER_HANDLE: int = 3
+    DAYS_BACK: int = 3
 
     # r2 Storage settings
     R2_BUCKET_NAME: str = os.getenv("R2_BUCKET_NAME", "")
-    R2_ACCESS_KEY: str = os.getenv("R2_ACCESS_KEY", "")
-    R2_SECRET_KEY: str = os.getenv("R2_SECRET_KEY", "")
-    R2_ENDPOINT_URL: str = os.getenv("R2_ENDPOINT_URL", "")
+    R2_ACCESS_KEY_ID: str = os.getenv("R2_ACCESS_KEY_ID", "")
+    R2_SECRET_ACCESS_KEY: str = os.getenv("R2_SECRET_ACCESS_KEY", "")
+    R2_PUBLIC_URL: str = os.getenv("R2_PUBLIC_URL", "")
     R2_ACCOUNT_ID: str = os.getenv("R2_ACCOUNT_ID", "")
 
     # Scheduler settings
@@ -44,18 +74,14 @@ class Config:
     def load_clubs_config(cls) -> None:
         """Load Instagram handles from clubs.json"""
         if not cls.CLUBS_CONFIG_PATH.exists():
-            raise FileNotFoundError(
-                f"clubs.json not found at {cls.CLUBS_CONFIG_PATH}"
-            )
+            raise FileNotFoundError(f"clubs.json not found at {cls.CLUBS_CONFIG_PATH}")
 
-        with open(cls.CLUBS_CONFIG_PATH, 'r') as f:
+        with open(cls.CLUBS_CONFIG_PATH, "r") as f:
             config = json.load(f)
 
         cls.INSTAGRAM_HANDLES = config.get("instagram_handles", [])
         fetch_settings = config.get("fetch_settings", {})
-        cls.MAX_POSTS_PER_HANDLE = fetch_settings.get(
-            "max_posts_per_handle", 10
-        )
+        cls.MAX_POSTS_PER_HANDLE = fetch_settings.get("max_posts_per_handle", 10)
         cls.DAYS_BACK = fetch_settings.get("days_back", 7)
 
     @classmethod
@@ -63,11 +89,10 @@ class Config:
         """Validate configuration"""
         errors = []
 
-        if not cls.GEMINI_API_KEY:
-            errors.append("GEMINI_API_KEY not set in .env")
-
-        if not cls.INSTAGRAM_HANDLES:
-            errors.append("No Instagram handles configured in clubs.json")
+        # Check if at least one LLM API key is configured
+        has_llm_key = cls.OPENROUTER_API_KEY or cls.GEMINI_API_KEY
+        if not has_llm_key:
+            errors.append("Neither OPENROUTER_API_KEY nor GEMINI_API_KEY set in .env")
 
         if errors:
             raise ValueError("Configuration errors:\n" + "\n".join(errors))
@@ -76,6 +101,7 @@ class Config:
     def ensure_temp_dir(cls) -> None:
         """Create temp image directory if it doesn't exist"""
         cls.TEMP_IMAGE_DIR.mkdir(exist_ok=True)
+
 
 # Initialize configuration on import
 try:

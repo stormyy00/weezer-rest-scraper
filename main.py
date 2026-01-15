@@ -6,9 +6,9 @@ from app.scheduler import start_scheduler, stop_scheduler
 
 # Configure logging
 logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -16,8 +16,9 @@ async def lifespan(app: FastAPI):
     # Startup
     logging.info("Starting up application...")
 
-    # Sync organizations from clubs.json
+    # Organizations are sourced from the database
     from app.memory import sync_organizations_from_config
+
     sync_organizations_from_config()
 
     # Start scheduler (will run pipeline and discovery immediately)
@@ -27,17 +28,20 @@ async def lifespan(app: FastAPI):
     logging.info("Shutting down application...")
     stop_scheduler()
 
+
 app = FastAPI(
     title="DJ Event Extractor API",
     description="Extract structured event data from Instagram posts",
     version="0.1.0",
-    lifespan=lifespan
+    lifespan=lifespan,
 )
 
 # Import routes
 from app import routes
+
 app.include_router(routes.router, prefix="/api")
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run(app, host="0.0.0.0", port=8000)
