@@ -3,15 +3,20 @@ LLM client with automatic fallback support for OpenRouter and Gemini
 """
 import logging
 from typing import Optional, List, Dict, Any
+import time
 import google.generativeai as genai
 from openai import OpenAI
 from app.config import Config
+from app.exceptions import RateLimitError
 
 logger = logging.getLogger(__name__)
 
 
 class LLMClient:
     """Multi-provider LLM client with automatic fallback"""
+
+    # Class variable for rate limiting
+    last_request_time = None
 
     def __init__(self):
         self.current_model_index = 0
@@ -39,7 +44,15 @@ class LLMClient:
     def _call_openrouter(
         self, model: str, api_key: str, prompt: str, **kwargs
     ) -> Optional[str]:
-        """Call OpenRouter API"""
+        """Call OpenRouter API with rate limiting"""
+        # Rate limiting throttle - ensure minimum delay between API calls
+        if LLMClient.last_request_time is not None:
+            elapsed = time.time() - LLMClient.last_request_time
+            if elapsed < Config.LLM_API_DELAY:
+                sleep_time = Config.LLM_API_DELAY - elapsed
+                logger.debug(f"Rate limiting: sleeping {sleep_time:.2f}s before LLM API call")
+                time.sleep(sleep_time)
+
         try:
             client = OpenAI(
                 base_url="https://openrouter.ai/api/v1", api_key=api_key
@@ -51,9 +64,18 @@ class LLMClient:
                 **kwargs
             )
 
+            # Update last request time
+            LLMClient.last_request_time = time.time()
+
             return response.choices[0].message.content
 
         except Exception as e:
+            # Check for rate limit errors
+            error_str = str(e).lower()
+            if "429" in error_str or "rate limit" in error_str or "quota" in error_str:
+                logger.error(f"OpenRouter rate limit exceeded for model {model}")
+                raise RateLimitError(f"OpenRouter rate limit exceeded for {model}")
+
             logger.error(f"OpenRouter API error for model {model}: {e}")
             return None
 

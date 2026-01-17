@@ -178,24 +178,35 @@ def update_organization_stats(
     return execute_update(query, (total_posts, total_events, last_post_at, handle)) > 0
 
 
-def update_raw_post_is_event(post_id: str, is_event: bool) -> bool:
+def update_raw_post_is_event(post_id: str, is_event: bool, evidence: Optional[str] = None) -> bool:
     """
     Update is_event flag for a raw post
 
     Args:
         post_id: Raw post ID
         is_event: True if post is an event, False if not
+        evidence: Optional explanation of why this classification was made
 
     Returns:
         True if update was successful
     """
-    query = """
-        UPDATE raw_posts
-        SET is_event = %s,
-            updated_at = NOW()
-        WHERE id = %s
-    """
-    return execute_update(query, (is_event, post_id)) > 0
+    if evidence is not None:
+        query = """
+            UPDATE raw_posts
+            SET is_event = %s,
+                evidence = %s,
+                updated_at = NOW()
+            WHERE id = %s
+        """
+        return execute_update(query, (is_event, evidence, post_id)) > 0
+    else:
+        query = """
+            UPDATE raw_posts
+            SET is_event = %s,
+                updated_at = NOW()
+            WHERE id = %s
+        """
+        return execute_update(query, (is_event, post_id)) > 0
 
 
 def get_approved_organization_handles() -> List[str]:
@@ -203,7 +214,7 @@ def get_approved_organization_handles() -> List[str]:
     query = """
         SELECT instagram_handle
         FROM organizations
-        WHERE status = 1 AND instagram_handle = 'chemclubatucr'
+        WHERE status = 1
         ORDER BY name
     """
     results = execute_query(query)
@@ -285,13 +296,13 @@ def get_unprocessed_raw_posts(limit: int = 50) -> List[Dict[str, Any]]:
 
 
 def get_raw_post_stats() -> List[Dict[str, Any]]:
-    """Get raw post counts and last post per handle"""
+    """Get raw post counts and last post per handle (handles JSONB arrays for collaborations)"""
     query = """
-        SELECT handle,
+        SELECT jsonb_array_elements_text(handle) as handle,
                COUNT(*) AS total_posts,
                MAX(posted_at) AS last_post_at
         FROM raw_posts
-        GROUP BY handle
+        GROUP BY jsonb_array_elements_text(handle)
     """
     return execute_query(query)
 
@@ -471,12 +482,12 @@ def get_all_events(limit: int = 50) -> List[Dict[str, Any]]:
 
 
 def get_event_stats() -> List[Dict[str, Any]]:
-    """Get event counts per organization"""
+    """Get event counts per organization (handles multiple orgs per event via JSONB arrays)"""
     query = """
-        SELECT organization,
+        SELECT jsonb_array_elements_text(organization) as organization,
                COUNT(*) AS total_events
         FROM events
-        GROUP BY organization
+        GROUP BY jsonb_array_elements_text(organization)
     """
     return execute_query(query)
 
@@ -484,8 +495,11 @@ def get_event_stats() -> List[Dict[str, Any]]:
 def get_events_by_organization(
     organization: str, limit: int = 50
 ) -> List[Dict[str, Any]]:
-    """Get events by organization Instagram handle"""
-    query = (
-        "SELECT * FROM events WHERE organization = %s ORDER BY start_at DESC LIMIT %s"
-    )
+    """Get events by organization Instagram handle (searches in organization array)"""
+    query = """
+        SELECT * FROM events
+        WHERE organization::jsonb ? %s
+        ORDER BY start_at DESC
+        LIMIT %s
+    """
     return execute_query(query, (organization, limit))

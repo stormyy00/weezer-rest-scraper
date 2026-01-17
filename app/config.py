@@ -62,6 +62,7 @@ class Config:
     INSTAGRAM_HANDLES: List[str] = []
     MAX_POSTS_PER_HANDLE: int = 3
     DAYS_BACK: int = 3
+    INSTAGRAM_HANDLE_DELAY: float = 2.5  # Seconds between fetching handles to avoid rate limiting
 
     # r2 Storage settings
     R2_BUCKET_NAME: str = os.getenv("R2_BUCKET_NAME", "")
@@ -77,15 +78,18 @@ class Config:
     MIN_CONFIDENCE_THRESHOLD: float = 0.3  # Below this, discard field
 
     # Queue processing settings
-    QUEUE_BATCH_SIZE: int = int(os.getenv("QUEUE_BATCH_SIZE", "10"))
+    QUEUE_BATCH_SIZE: int = int(os.getenv("QUEUE_BATCH_SIZE", "5"))
     QUEUE_MAX_ATTEMPTS: int = int(os.getenv("QUEUE_MAX_ATTEMPTS", "3"))
 
     # Rate limiting settings (seconds between API calls)
-    VISION_API_DELAY: float = float(os.getenv("VISION_API_DELAY", "2.0"))
-    LLM_API_DELAY: float = float(os.getenv("LLM_API_DELAY", "1.0"))
+    # OpenRouter free tier: ~50 requests, so be conservative
+    # Each post uses 2-3 API calls (vision + LLM, sometimes fallback models)
+    # Safe processing: ~15-20 posts per hour with free tier
+    VISION_API_DELAY: float = float(os.getenv("VISION_API_DELAY", "3.0"))  # 3 seconds between vision calls
+    LLM_API_DELAY: float = float(os.getenv("LLM_API_DELAY", "2.0"))  # 2 seconds between LLM calls
 
     # Retry delays (seconds) - exponential backoff
-    RETRY_DELAYS: List[int] = [60, 300, 900]  # 1min, 5min, 15min
+    RETRY_DELAYS: List[int] = [300, 1800, 3600]  # 5min, 30min, 1hour
 
     @classmethod
     def load_clubs_config(cls) -> None:

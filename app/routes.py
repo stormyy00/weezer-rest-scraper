@@ -58,21 +58,94 @@ async def get_raw_posts() -> List[Dict]:
 
 
 @router.post("/run")
-async def trigger_pipeline() -> Dict:
+async def trigger_pipeline(batch_size: Optional[int] = None) -> Dict:
     """
-    Manually trigger the agent pipeline
+    Manually trigger the agent pipeline (processes one batch)
+
+    Query params:
+        batch_size: Number of posts to process (default: Config.QUEUE_BATCH_SIZE=10)
 
     Returns:
         Pipeline execution statistics
     """
-    logger.info("Manual pipeline trigger requested")
+    logger.info(f"Manual pipeline trigger requested (batch_size={batch_size or 'default'})")
     try:
         # Run the synchronous pipeline in a thread pool to avoid blocking the event loop
         loop = asyncio.get_event_loop()
-        result = await loop.run_in_executor(None, execute_full_pipeline)
+
+        # Pass batch_size if provided
+        if batch_size:
+            from functools import partial
+            pipeline_func = partial(execute_full_pipeline, batch_size=batch_size)
+            result = await loop.run_in_executor(None, pipeline_func)
+        else:
+            result = await loop.run_in_executor(None, execute_full_pipeline)
+
         return {"success": True, "result": result}
     except Exception as e:
         logger.error(f"Pipeline execution failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/run-all")
+async def trigger_full_queue_processing() -> Dict:
+    """
+    Process ALL pending posts in the queue (useful for seeding/backlog clearing)
+
+    This endpoint processes posts in batches until the queue is empty.
+    It runs in the background and returns immediately with queue stats.
+
+    Returns:
+        Current queue statistics and processing status
+    """
+    logger.info("Full queue processing requested")
+    try:
+        from app.queue_processor import QueueProcessor
+        from app.ingest.instagram import ingest_instagram_posts
+
+        # Get initial queue stats
+        from app import db
+        initial_stats = db.get_queue_stats()
+
+        # Start background processing
+        async def process_in_background():
+            """Background task to process all pending posts"""
+            try:
+                logger.info("Starting background processing of all pending posts")
+
+                # First, ingest any new Instagram posts
+                posts_fetched = ingest_instagram_posts()
+                logger.info(f"Ingested {posts_fetched} new posts")
+
+                # Process all pending posts
+                processor = QueueProcessor()
+                result = processor.process_all_pending(batch_size=100)
+
+                # Retry failed posts
+                retry_result = processor.retry_failed_posts()
+
+                logger.info(
+                    f"Background processing complete: "
+                    f"{result['total_completed']} completed, "
+                    f"{result['total_failed']} failed, "
+                    f"{retry_result['completed']} retries succeeded"
+                )
+
+            except Exception as e:
+                logger.error(f"Background processing failed: {e}", exc_info=True)
+
+        # Run in background without blocking
+        asyncio.create_task(process_in_background())
+
+        return {
+            "success": True,
+            "message": "Full queue processing started in background",
+            "initial_queue_stats": initial_stats,
+            "instructions": "Use GET /api/queue/stats to monitor progress"
+        }
+
+    except Exception as e:
+        logger.error(f"Failed to start background processing: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -437,3 +510,87 @@ async def get_organizations(
     orgs.sort(key=lambda o: o["total_events"], reverse=True)
 
     return orgs
+
+
+@router.get("/queue/stats")
+async def get_queue_stats() -> Dict:
+    """
+    Get processing queue statistics
+
+    Returns:
+        Statistics about posts in different processing states
+    """
+    from app import db
+    return db.get_queue_stats()
+
+
+@router.get("/queue/failed")
+async def get_failed_posts(limit: int = 50) -> List[Dict]:
+    """
+    Get posts that failed processing
+
+    Query params:
+        limit: Maximum number of posts to return (default: 50)
+
+    Returns:
+        List of failed posts with error details
+    """
+    from app import db
+    return db.get_posts_by_status("failed", limit)
+
+
+@router.get("/queue/rate-limited")
+async def get_rate_limited_posts(limit: int = 50) -> List[Dict]:
+    """
+    Get posts that were rate-limited
+
+    Query params:
+        limit: Maximum number of posts to return (default: 50)
+
+    Returns:
+        List of rate-limited posts with retry information
+    """
+    from app import db
+    return db.get_posts_by_status("rate_limited", limit)
+
+
+@router.post("/queue/retry")
+async def retry_failed_posts() -> Dict:
+    """
+    Manually retry failed and rate-limited posts
+
+    Returns:
+        Retry statistics and results
+    """
+    logger.info("Manual retry of failed posts requested")
+    try:
+        from app.queue_processor import QueueProcessor
+        processor = QueueProcessor()
+        result = await asyncio.get_event_loop().run_in_executor(
+            None, processor.retry_failed_posts
+        )
+        return {"success": True, "result": result}
+    except Exception as e:
+        logger.error(f"Retry failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/queue/reset/{post_id}")
+async def reset_post_status(post_id: str) -> Dict:
+    """
+    Reset a post status to pending for reprocessing
+
+    Path params:
+        post_id: Raw post ID to reset
+
+    Returns:
+        Success confirmation
+    """
+    from app import db
+    success = db.update_post_status(post_id, "pending", error_message=None)
+
+    if not success:
+        raise HTTPException(status_code=404, detail=f"Post {post_id} not found")
+
+    logger.info(f"Reset post {post_id} to pending status")
+    return {"success": True, "post_id": post_id, "new_status": "pending"}

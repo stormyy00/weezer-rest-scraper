@@ -16,11 +16,12 @@ class EventExtractor:
 
     def __init__(self):
         self.llm = LLMClient()
+        self.last_evidence = None  # Store evidence from last extraction
 
     def extract_event(
         self,
         post_id: str,
-        organization_handle: str,
+        organization_handles: list[str],  # Support multiple handles for collaborations
         caption: str,
         ocr_texts: Dict[str, str],  # URL -> text
         vision_results: list[Dict],
@@ -33,7 +34,7 @@ class EventExtractor:
 
         Args:
             post_id: Unique post identifier
-            organization_handle: Instagram handle of the organization
+            organization_handles: List of Instagram handles (primary + coauthors for collaborations)
             caption: Instagram caption text
             ocr_texts: OCR extracted text from images
             vision_results: Vision API interpretations
@@ -47,7 +48,7 @@ class EventExtractor:
         try:
             # Build comprehensive prompt
             extraction_prompt = self._build_extraction_prompt(
-                organization_handle=organization_handle,
+                organization_handles=organization_handles,
                 caption=caption,
                 ocr_texts=ocr_texts,
                 vision_results=vision_results,
@@ -67,9 +68,14 @@ class EventExtractor:
             # Parse JSON
             extracted = json.loads(result_text)
 
+            # Store evidence for use by caller
+            evidence_data = extracted.get('evidence', {})
+            is_event_reasoning = evidence_data.get('is_event_reasoning', 'No reason provided')
+            self.last_evidence = is_event_reasoning
+
             # Check if post is actually an event
             if not extracted.get("is_event", True):  # Default to True for backward compatibility
-                logger.info(f"Post {post_id} is not an event announcement: {extracted.get('evidence', {}).get('is_event_reasoning', 'No reason provided')}")
+                logger.info(f"Post {post_id} is not an event announcement: {is_event_reasoning}")
                 return None
 
             # PRE-VALIDATION: Check minimum requirements BEFORE creating event
@@ -87,7 +93,7 @@ class EventExtractor:
             # Validate and create Event
             event = self._create_event_from_extraction(
                 post_id=post_id,
-                organization_handle=organization_handle,
+                organization_handles=organization_handles,
                 extracted=extracted,
                 post_url=post_url,
                 image_urls=image_urls,
@@ -119,7 +125,7 @@ class EventExtractor:
 
     def _build_extraction_prompt(
         self,
-        organization_handle: str,
+        organization_handles: list[str],
         caption: str,
         ocr_texts: Dict[str, str],
         vision_results: list[Dict],
@@ -138,6 +144,12 @@ class EventExtractor:
         # Format vision results
         vision_summary = json.dumps(vision_results, indent=2)
 
+        # Format organization handles
+        if len(organization_handles) > 1:
+            org_context = f"Primary: @{organization_handles[0]}, Collaborators: {', '.join('@' + h for h in organization_handles[1:])}"
+        else:
+            org_context = f"@{organization_handles[0]}"
+
         prompt = f"""
 You are an event extraction specialist. Extract structured event information from the following Instagram post data.
 
@@ -153,6 +165,13 @@ You are an event extraction specialist. Extract structured event information fro
 9. For dates/times: preserve original format, include full datetime if possible
 10. Confidence scores: 0.0-1.0 where 1.0 = absolutely certain
 
+**COLLABORATION POSTS:**
+- This post may be a collaboration between multiple organizations
+- If the caption or OCR mentions other clubs/orgs, include them in the "organizations" array
+- Look for phrases like "with @handle", "hosted by @handle1 and @handle2", "collab with @handle"
+- Extract all mentioned organization handles into the organizations array
+- IMPORTANT: Extract handles WITHOUT the @ symbol (e.g., "ucr_gamedev" not "@ucr_gamedev")
+
 **TITLE EXTRACTION (CRITICAL):**
 - You MUST attempt to extract or infer a title for every event
 - Look for title in: Instagram caption first, then OCR text, then vision analysis
@@ -166,7 +185,7 @@ You are an event extraction specialist. Extract structured event information fro
 - If you extract a title, set confidence to at least 0.7
 
 **Post Context:**
-- Club/Venue: @{organization_handle}
+- Posted By: {org_context}
 - Posted At: {posted_at.isoformat()}
 - Current Date (for reference): {datetime.now().isoformat()}
 
@@ -187,6 +206,7 @@ You are an event extraction specialist. Extract structured event information fro
   "end_at": "ISO 8601 datetime string (null if uncertain)",
   "location": "Venue/location name (null if uncertain)",
   "description": "Brief event description (null if uncertain)",
+  "organizations": ["array", "of", "instagram", "handles"],  // Include all organizations mentioned (from post metadata + caption/OCR mentions)
   "confidence": {{
     "title": 0.0-1.0,
     "start_at": 0.0-1.0 (confidence is for DATE accuracy, not time precision - use 0.7+ if date is known even without exact time),
@@ -197,6 +217,7 @@ You are an event extraction specialist. Extract structured event information fro
     "title_source": "Where you found the title (caption/ocr/vision)",
     "date_source": "Where you found the date (include calculation if relative date)",
     "location_source": "Where you found the location",
+    "organizations_source": "Where additional organizations were found (e.g., 'caption mentioned @otherclub')",
     "notes": "Any extraction notes or ambiguities (mention if time is unknown and set to midnight)"
   }}
 }}
@@ -297,7 +318,7 @@ Return ONLY valid JSON, no additional text.
     def _create_event_from_extraction(
         self,
         post_id: str,
-        organization_handle: str,
+        organization_handles: list[str],
         extracted: Dict,
         post_url: str,
         image_urls: list[str],
@@ -339,8 +360,23 @@ Return ONLY valid JSON, no additional text.
         if confidence.get("location", 0) < Config.MIN_CONFIDENCE_THRESHOLD:
             location = None
 
-        # NEW: Look up organization UUID by handle
-        organization_id = get_organization_id_by_handle(organization_handle)
+        # Get organizations from LLM extraction, fallback to post metadata
+        organizations = extracted.get("organizations", organization_handles)
+        if not organizations or not isinstance(organizations, list):
+            organizations = organization_handles
+
+        # Strip @ symbols from handles (frontend adds them)
+        organizations = [h.lstrip('@') for h in organizations]
+
+        # Look up organization UUIDs for all handles
+        organization_ids = []
+        for handle in organizations:
+            org_id = get_organization_id_by_handle(handle)
+            if org_id:
+                organization_ids.append(org_id)
+                # logger.debug(f"Found org_id for handle '{handle}': {org_id}")
+            else:
+                logger.warning(f"No organization found in database for handle: '{handle}'")
 
         event = Event(
             id=str(uuid.uuid4()),
@@ -349,8 +385,8 @@ Return ONLY valid JSON, no additional text.
             end_at=extracted.get("end_at"),
             location=location,
             description=extracted.get("description"),
-            organization=organization_handle,
-            organization_id=organization_id,
+            organization=organizations,  # Array of handles
+            organization_id=organization_ids if organization_ids else None,  # Array of UUIDs
             post_url=post_url,
             image_urls=image_urls,
             confidence=confidence,
@@ -364,7 +400,7 @@ Return ONLY valid JSON, no additional text.
 
 def extract_event_from_post(
     post_data: Dict, ocr_texts: Dict[str, str], vision_results: list[Dict], upload_to_r2: bool = True
-) -> Optional[Event]:
+) -> tuple[Optional[Event], Optional[str]]:
     """
     Main entry point for event extraction
 
@@ -375,7 +411,7 @@ def extract_event_from_post(
         upload_to_r2: Whether to upload flyer images to R2 (default: True)
 
     Returns:
-        Event object or None
+        Tuple of (Event object or None, evidence string or None)
     """
     extractor = EventExtractor()
 
@@ -387,9 +423,16 @@ def extract_event_from_post(
     else:
         posted_at = datetime.fromisoformat(str(posted_at_raw))
 
+    # Handle can be either a string (legacy) or array (new)
+    handles = post_data.get("handle")
+    if isinstance(handles, str):
+        handles = [handles]  # Convert to array for backward compatibility
+    elif not isinstance(handles, list):
+        handles = []
+
     event = extractor.extract_event(
         post_id=post_data["id"],
-        organization_handle=post_data["handle"],
+        organization_handles=handles,
         caption=post_data["caption"],
         ocr_texts=ocr_texts,
         vision_results=vision_results,
@@ -416,4 +459,5 @@ def extract_event_from_post(
         if r2_image_urls:
             event.image_urls = r2_image_urls
 
-    return event
+    # Return event and evidence
+    return event, extractor.last_evidence

@@ -2,6 +2,7 @@ import instaloader
 from datetime import datetime, timedelta
 from typing import List
 import logging
+import time
 
 from app.memory import RawPost, add_raw_post
 from app.config import Config
@@ -77,6 +78,14 @@ class InstagramIngester:
                     # For videos, use thumbnail
                     media_urls = [post.url]
 
+                # Extract coauthors (for collaboration posts)
+                handles = [handle]  # Primary handle first
+                coauthors = []
+                if hasattr(post, 'coauthors') and post.coauthors:
+                    coauthors = [coauthor.username for coauthor in post.coauthors]
+                    handles.extend(coauthors)
+                    logger.info(f"Collaboration post detected: {handle} + {', '.join(coauthors)}")
+
                 # Construct post URL
                 post_url = f"https://instagram.com/p/{post.shortcode}"
 
@@ -84,7 +93,7 @@ class InstagramIngester:
                 raw_post = RawPost(
                     id=f"ig_{handle}_{post.shortcode}",
                     platform="instagram",
-                    handle=handle,
+                    handle=handles,  # Array of handles (primary + coauthors)
                     caption=post.caption or "",
                     media_urls=media_urls,
                     posted_at=post.date,
@@ -94,7 +103,8 @@ class InstagramIngester:
                         "typename": post.typename,
                         "is_video": post.is_video,
                         "url": post.url,
-                        "post_url": post_url,  # Store for later use
+                        "post_url": post_url,
+                        "coauthors": coauthors,  # Store coauthor handles
                     },
                 )
 
@@ -107,7 +117,14 @@ class InstagramIngester:
         except instaloader.exceptions.ProfileNotExistsException:
             logger.error(f"Instagram profile @{handle} does not exist")
         except instaloader.exceptions.ConnectionException as e:
-            logger.error(f"Connection error fetching @{handle}: {e}")
+            error_msg = str(e)
+            # Check if this is an Instagram rate limit (401 with "wait a few minutes")
+            if "401" in error_msg and ("wait a few minutes" in error_msg.lower() or "unauthorized" in error_msg.lower()):
+                logger.warning(f"Instagram rate limit detected for @{handle}")
+                # Re-raise so the caller can detect and stop processing
+                raise
+            else:
+                logger.error(f"Connection error fetching @{handle}: {e}")
         except Exception as e:
             logger.error(f"Unexpected error fetching @{handle}: {e}")
 
@@ -117,29 +134,72 @@ class InstagramIngester:
         """
         Fetch posts from all approved organization handles and store in database
 
+        Includes rate limit detection and backoff to avoid Instagram blocking
+
         Returns:
             Number of posts fetched
         """
         total_fetched = 0
+        rate_limited_count = 0
         handles = db.get_approved_organization_handles()
 
         if not handles:
             logger.warning("No approved organization handles found")
             return total_fetched
 
-        for handle in handles:
-            logger.info(f"Fetching posts from @{handle}...")
-            posts = self.fetch_posts_from_handle(
-                handle,
-                max_posts=Config.MAX_POSTS_PER_HANDLE,
-                days_back=Config.DAYS_BACK,
+        for idx, handle in enumerate(handles):
+            logger.info(f"Fetching posts from @{handle} ({idx + 1}/{len(handles)})...")
+
+            # Add delay between handles to avoid rate limiting
+            if idx > 0:
+                delay = Config.INSTAGRAM_HANDLE_DELAY
+                logger.debug(f"Waiting {delay}s before fetching next handle...")
+                time.sleep(delay)
+
+            try:
+                posts = self.fetch_posts_from_handle(
+                    handle,
+                    max_posts=Config.MAX_POSTS_PER_HANDLE,
+                    days_back=Config.DAYS_BACK,
+                )
+
+                # Check if we got an empty result (might be rate limited)
+                if not posts:
+                    # Check if this handle should have posts
+                    logger.debug(f"No posts fetched for @{handle} (could be rate limited or no recent posts)")
+
+                for post in posts:
+                    add_raw_post(post)
+                    total_fetched += 1
+
+            except instaloader.exceptions.ConnectionException as e:
+                error_msg = str(e)
+                # Detect Instagram rate limiting
+                if "401" in error_msg and "wait a few minutes" in error_msg.lower():
+                    rate_limited_count += 1
+                    logger.warning(
+                        f"Instagram rate limit hit after {idx + 1} handles. "
+                        f"Successfully fetched {total_fetched} posts before rate limit. "
+                        f"Skipping remaining {len(handles) - idx - 1} handles."
+                    )
+                    # Stop processing remaining handles to avoid further rate limiting
+                    break
+                else:
+                    logger.error(f"Connection error for @{handle}: {e}")
+                    continue
+            except Exception as e:
+                logger.error(f"Error fetching @{handle}: {e}")
+                continue
+
+        if rate_limited_count > 0:
+            logger.warning(
+                f"Instagram ingestion stopped early due to rate limiting. "
+                f"Fetched {total_fetched} posts from {idx + 1}/{len(handles)} handles. "
+                f"Run again in 15-30 minutes to fetch remaining handles."
             )
+        else:
+            logger.info(f"Total posts fetched: {total_fetched} from {len(handles)} handles")
 
-            for post in posts:
-                add_raw_post(post)
-                total_fetched += 1
-
-        logger.info(f"Total posts fetched: {total_fetched}")
         return total_fetched
 
 

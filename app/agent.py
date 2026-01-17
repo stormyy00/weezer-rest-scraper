@@ -1,5 +1,5 @@
 import logging
-from typing import Dict
+from typing import Dict, Optional
 from datetime import datetime
 
 from app.ingest.instagram import ingest_instagram_posts
@@ -18,7 +18,7 @@ from app import db
 logger = logging.getLogger(__name__)
 
 
-def execute_full_pipeline() -> Dict:
+def execute_full_pipeline(batch_size: Optional[int] = None) -> Dict:
     """
     Execute the complete agent pipeline
 
@@ -30,6 +30,9 @@ def execute_full_pipeline() -> Dict:
        c. Extract structured event with LLM
        d. Check for duplicates
        e. Store event if not duplicate
+
+    Args:
+        batch_size: Number of posts to process (default: Config.QUEUE_BATCH_SIZE)
 
     Returns:
         Dict with pipeline results and stats
@@ -58,88 +61,41 @@ def execute_full_pipeline() -> Dict:
         stats["posts_fetched"] = posts_fetched
         logger.info(f"Fetched {posts_fetched} posts")
 
-        # STEP 2: Process each post (only unprocessed ones)
-        from app.db import get_unprocessed_raw_posts
-        raw_posts = get_unprocessed_raw_posts(limit=100)  # Process up to 100 unprocessed posts
+        # STEP 2: Process posts using queue system
+        from app.queue_processor import QueueProcessor
+        processor = QueueProcessor()
 
-        if not raw_posts:
-            logger.info("No unprocessed posts found - all posts have been analyzed")
-        else:
-            logger.info(f"Step 2: Processing {len(raw_posts)} unprocessed posts...")
+        # Use provided batch_size or fall back to config
+        if batch_size is None:
+            batch_size = Config.QUEUE_BATCH_SIZE
 
-        for post in raw_posts:
-            try:
-                stats["posts_processed"] += 1
-                post_id = post["id"]
-                post_handle = post.get("handle")
+        logger.info(f"Step 2: Processing pending posts from queue (batch_size={batch_size})...")
+        queue_stats = processor.process_queue(batch_size=batch_size)
 
-                # Track which handles had posts processed for stats updates
-                if post_handle:
-                    stats["handles_processed"].add(post_handle)
+        # Update stats
+        stats["posts_processed"] = queue_stats.get("processed", 0)
+        stats["events_extracted"] = queue_stats.get("events_extracted", 0)
+        stats["events_stored"] = queue_stats.get("events_extracted", 0) - queue_stats.get("duplicates", 0)
+        stats["non_events_skipped"] = queue_stats.get("non_events", 0)
+        stats["duplicates_found"] = queue_stats.get("duplicates", 0)
+        stats["errors"] = len(queue_stats.get("errors", []))
+        stats["rate_limited"] = queue_stats.get("rate_limited", 0)
 
-                logger.info(f"Processing post {post_id}...")
+        # STEP 3: Retry failed posts
+        logger.info("Step 3: Retrying previously failed posts...")
+        retry_stats = processor.retry_failed_posts()
 
-                # Skip if no images
-                if not post.get("media_urls"):
-                    logger.warning(f"No images in post {post_id}, skipping")
-                    continue
+        # Update stats with retry results
+        stats["retried"] = retry_stats.get("retried", 0)
+        stats["retry_success"] = retry_stats.get("completed", 0)
+        stats["retry_failed"] = retry_stats.get("still_failed", 0)
 
-                # Step 2a: OCR extraction
-                logger.info(f"  - Running OCR on {len(post['media_urls'])} images")
-                ocr_texts = extract_ocr_text(post["media_urls"])
-
-                # Step 2b: Vision interpretation
-                logger.info(f"  - Running vision interpretation")
-                vision_results = interpret_flyer_images(post["media_urls"])
-
-                # Step 2c: Event extraction (without R2 upload yet)
-                logger.info(f"  - Extracting event data with LLM")
-                event = extract_event_from_post(post, ocr_texts, vision_results, upload_to_r2=False)
-
-                if event is None:
-                    logger.info(f"Post {post_id} is not an event or extraction failed")
-                    # Mark as non-event in database
-                    db.update_raw_post_is_event(post_id, is_event=False)
-                    stats["non_events_skipped"] += 1
-                    continue
-
-                # Mark as event in database
-                db.update_raw_post_is_event(post_id, is_event=True)
-                stats["events_extracted"] += 1
-
-                # Step 2d: Deduplication check
-                is_duplicate, matching_id = check_duplicate(event)
-
-                if is_duplicate:
-                    logger.info(f"  - Event is duplicate of {matching_id}, skipping")
-                    stats["duplicates_found"] += 1
-                    continue
-
-                # Step 2e: Upload images to R2 (only for non-duplicates)
-                logger.info(f"  - Uploading flyer images to R2")
-                from app.storage import upload_flyer_to_r2
-                r2_image_urls = []
-                for img_url in post.get("media_urls", []):
-                    try:
-                        r2_url = upload_flyer_to_r2(img_url, event.id)
-                        r2_image_urls.append(r2_url)
-                    except Exception as e:
-                        logger.warning(f"Failed to upload {img_url} to R2: {e}")
-                        r2_image_urls.append(img_url)  # Fallback to Instagram URL
-
-                # Update event with R2 URLs
-                if r2_image_urls:
-                    event.image_urls = r2_image_urls
-
-                # Step 2f: Store event
-                add_event(event)
-                stats["events_stored"] += 1
-                logger.info(f"  - Event stored: {event.title}")
-
-            except Exception as e:
-                logger.error(f"Error processing post {post.get('id', 'unknown')}: {e}")
-                stats["errors"] += 1
-                continue
+        # Track handles for organization stats update (from posts processed in THIS run)
+        # The queue processor returns processed_handles from this batch
+        if "processed_handles" in queue_stats:
+            stats["handles_processed"].update(queue_stats.get("processed_handles", []))
+        if "processed_handles" in retry_stats:
+            stats["handles_processed"].update(retry_stats.get("processed_handles", []))
 
         # Final stats
         end_time = datetime.now()
@@ -153,9 +109,10 @@ def execute_full_pipeline() -> Dict:
         logger.info("PIPELINE COMPLETE")
         logger.info(f"Duration: {duration:.2f}s")
         logger.info(
-            f"Posts processed: {stats['posts_processed']}/{stats['posts_fetched']}"
+            f"Posts processed: {stats['posts_processed']} (fetched: {stats['posts_fetched']})"
         )
         logger.info(f"Events extracted: {stats['events_extracted']}")
+        logger.info(f"Non-events skipped: {stats['non_events_skipped']}")
         logger.info(f"Events stored: {stats['events_stored']}")
         logger.info(f"Duplicates: {stats['duplicates_found']}")
         logger.info(f"Errors: {stats['errors']}")

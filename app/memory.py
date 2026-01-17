@@ -20,7 +20,7 @@ class RawPost:
 
     id: str
     platform: str  # Always "instagram" for now
-    handle: str
+    handle: List[str]  # Array of Instagram handles (primary + coauthors for collaborations)
     caption: str
     media_urls: List[str]
     posted_at: datetime
@@ -30,6 +30,11 @@ class RawPost:
         result = asdict(self)
         result["posted_at"] = self.posted_at.isoformat()
         return result
+
+    @property
+    def primary_handle(self) -> str:
+        """Return primary handle (first in list) for backward compatibility"""
+        return self.handle[0] if self.handle else ""
 
 
 @dataclass
@@ -42,10 +47,10 @@ class Event:
     end_at: Optional[str]
     location: Optional[str]
     description: Optional[str]
-    organization: str  # Instagram handle (REQUIRED, primary identifier)
+    organization: List[str]  # Array of Instagram handles (supports collaborations)
     organization_id: Optional[
-        str
-    ]  # NEW: OPTIONAL UUID reference to ORGANIZATIONS.id for stats/directory
+        List[str]
+    ]  # Array of UUID references to ORGANIZATIONS.id for stats/directory
     post_url: str  # Instagram post URL for frontend
     image_urls: List[str]  # Flyer images from post
     confidence: Dict[str, float]  # {"title": 0.9, "start_at": 0.85, "location": 0.7}
@@ -55,6 +60,16 @@ class Event:
 
     def to_dict(self) -> Dict:
         return asdict(self)
+
+    @property
+    def primary_organization(self) -> str:
+        """Return primary organization handle (first in list) for backward compatibility"""
+        return self.organization[0] if self.organization else ""
+
+    @property
+    def primary_organization_id(self) -> Optional[str]:
+        """Return primary organization ID (first in list) for backward compatibility"""
+        return self.organization_id[0] if self.organization_id else None
 
 
 @dataclass
@@ -86,7 +101,14 @@ class Organization:
 def add_raw_post(post: RawPost) -> None:
     """Add a raw post to the database"""
     post_dict = post.to_dict()
-    organization_id = get_organization_id_by_handle(post_dict["handle"])
+
+    # Get organization IDs for all handles (supports collaborations)
+    handles = post_dict["handle"]
+    organization_ids = []
+    for handle in handles:
+        org_id = get_organization_id_by_handle(handle)
+        if org_id:
+            organization_ids.append(org_id)
 
     external_id = post_dict["id"]
     try:
@@ -101,13 +123,13 @@ def add_raw_post(post: RawPost) -> None:
         {
             "id": parsed_id,
             "platform": post_dict["platform"],
-            "handle": post_dict["handle"],
+            "handle": json.dumps(handles),  # Array of handles
             "caption": post_dict["caption"],
             "media_urls": json.dumps(post_dict["media_urls"]),
             "post_url": raw_payload.get("post_url"),
             "posted_at": post_dict["posted_at"],
             "raw": json.dumps(raw_payload),
-            "organization_id": organization_id,
+            "organization_id": json.dumps(organization_ids) if organization_ids else json.dumps([]),
             "created_at": datetime.now().isoformat(),
         }
     )
@@ -127,10 +149,17 @@ def add_event(event: Event) -> None:
     if external_id and external_id != parsed_id:
         evidence["external_id"] = external_id
 
-    # Ensure organization_id is a string if present
-    org_id = event_dict.get("organization_id")
-    if org_id is not None:
-        org_id = str(org_id)
+    # Ensure organization_id is an array of strings
+    org_ids = event_dict.get("organization_id")
+    if org_ids is not None:
+        org_ids = [str(org_id) for org_id in org_ids]
+    else:
+        org_ids = []
+
+    # Debug logging
+    # import logging
+    # logger = logging.getLogger(__name__)
+    # logger.info(f"Inserting event with organizations: {event_dict.get('organization', [])} -> org_ids: {org_ids}")
 
     db.insert_event(
         {
@@ -140,8 +169,8 @@ def add_event(event: Event) -> None:
             "end_at": event_dict.get("end_at"),
             "location": event_dict.get("location"),
             "description": event_dict.get("description"),
-            "organization": event_dict.get("organization"),
-            "organization_id": org_id,
+            "organization": json.dumps(event_dict.get("organization", []), default=json_serial),
+            "organization_id": json.dumps(org_ids, default=json_serial),
             "post_url": event_dict.get("post_url"),
             "image_urls": json.dumps(event_dict.get("image_urls", []), default=json_serial),
             "sources": json.dumps(event_dict.get("sources", []), default=json_serial),
