@@ -212,20 +212,29 @@ def upload_logo_to_r2(image_url: str, org_id: str, filename: str = "logo.jpg") -
         return image_url
 
 
-def upload_flyer_to_r2(image_url: str, event_id: str, filename: str = "flyer.jpg") -> str:
+def upload_flyer_to_r2(image_url: str, event_id: str, filename: str = None) -> str:
     """
     Upload event flyer to R2 from URL
 
     Args:
         image_url: Source flyer URL
         event_id: Event ID (for folder structure)
-        filename: Filename in R2
+        filename: Optional filename (auto-generated from URL if not provided)
 
     Returns:
         Public URL of uploaded flyer, or original URL on error
     """
     try:
+        from urllib.parse import urlparse
+        from pathlib import Path
+
         storage = R2Storage()
+
+        # Generate filename from URL if not provided
+        if not filename:
+            parsed = urlparse(image_url)
+            filename = Path(parsed.path).name or "flyer.jpg"
+
         key = f"flyers/{event_id}/{filename}"
         return storage.upload_from_url(image_url, key)
     except Exception as e:

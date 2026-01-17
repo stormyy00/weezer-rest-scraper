@@ -7,6 +7,13 @@ import json
 from app import db
 
 
+def json_serial(obj):
+    """JSON serializer for objects not serializable by default json code"""
+    if isinstance(obj, uuid.UUID):
+        return str(obj)
+    raise TypeError(f"Type {type(obj)} not serializable")
+
+
 @dataclass
 class RawPost:
     """Raw Instagram post data structure"""
@@ -120,6 +127,11 @@ def add_event(event: Event) -> None:
     if external_id and external_id != parsed_id:
         evidence["external_id"] = external_id
 
+    # Ensure organization_id is a string if present
+    org_id = event_dict.get("organization_id")
+    if org_id is not None:
+        org_id = str(org_id)
+
     db.insert_event(
         {
             "id": parsed_id,
@@ -129,12 +141,12 @@ def add_event(event: Event) -> None:
             "location": event_dict.get("location"),
             "description": event_dict.get("description"),
             "organization": event_dict.get("organization"),
-            "organization_id": event_dict.get("organization_id"),
+            "organization_id": org_id,
             "post_url": event_dict.get("post_url"),
-            "image_urls": json.dumps(event_dict.get("image_urls", [])),
-            "sources": json.dumps(event_dict.get("sources", [])),
-            "confidence": json.dumps(event_dict.get("confidence", {})),
-            "evidence": json.dumps(evidence),
+            "image_urls": json.dumps(event_dict.get("image_urls", []), default=json_serial),
+            "sources": json.dumps(event_dict.get("sources", []), default=json_serial),
+            "confidence": json.dumps(event_dict.get("confidence", {}), default=json_serial),
+            "evidence": json.dumps(evidence, default=json_serial),
             "created_at": event_dict.get("created_at"),
             "updated_at": event_dict.get("created_at"),
         }
@@ -236,7 +248,7 @@ def get_all_organizations(status: Optional[int] = None) -> List[Dict]:
 def get_organization_id_by_handle(handle: str) -> Optional[str]:
     """Get organization UUID by Instagram handle"""
     org = get_organization_by_handle(handle)
-    return org["id"] if org else None
+    return str(org["id"]) if org else None
 
 
 def update_organization_stats(

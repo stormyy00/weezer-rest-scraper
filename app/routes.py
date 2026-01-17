@@ -5,6 +5,8 @@ from datetime import datetime
 import json
 import uuid
 import re
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 
 from app.memory import (
     get_all_events,
@@ -65,7 +67,9 @@ async def trigger_pipeline() -> Dict:
     """
     logger.info("Manual pipeline trigger requested")
     try:
-        result = execute_full_pipeline()
+        # Run the synchronous pipeline in a thread pool to avoid blocking the event loop
+        loop = asyncio.get_event_loop()
+        result = await loop.run_in_executor(None, execute_full_pipeline)
         return {"success": True, "result": result}
     except Exception as e:
         logger.error(f"Pipeline execution failed: {e}", exc_info=True)

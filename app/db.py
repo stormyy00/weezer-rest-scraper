@@ -178,9 +178,34 @@ def update_organization_stats(
     return execute_update(query, (total_posts, total_events, last_post_at, handle)) > 0
 
 
+def update_raw_post_is_event(post_id: str, is_event: bool) -> bool:
+    """
+    Update is_event flag for a raw post
+
+    Args:
+        post_id: Raw post ID
+        is_event: True if post is an event, False if not
+
+    Returns:
+        True if update was successful
+    """
+    query = """
+        UPDATE raw_posts
+        SET is_event = %s,
+            updated_at = NOW()
+        WHERE id = %s
+    """
+    return execute_update(query, (is_event, post_id)) > 0
+
+
 def get_approved_organization_handles() -> List[str]:
     """Get approved Instagram handles (status=1)"""
-    query = "SELECT instagram_handle FROM organizations WHERE status = 1"
+    query = """
+        SELECT instagram_handle
+        FROM organizations
+        WHERE status = 1 AND instagram_handle = 'chemclubatucr'
+        ORDER BY name
+    """
     results = execute_query(query)
     return [row["instagram_handle"] for row in results]
 
@@ -191,27 +216,71 @@ def get_approved_organization_handles() -> List[str]:
 
 
 def insert_raw_post(post: Dict[str, Any]) -> str:
-    """Insert raw post and return ID"""
-    query = """
-        INSERT INTO raw_posts (
-            id, platform, handle, caption, media_urls, post_url,
-            posted_at, raw, organization_id, created_at
-        ) VALUES (
-            %(id)s, %(platform)s, %(handle)s, %(caption)s, %(media_urls)s::jsonb,
-            %(post_url)s, %(posted_at)s::timestamptz, %(raw)s::jsonb, %(organization_id)s,
-            COALESCE(%(created_at)s::timestamptz, NOW())
-        )
-        RETURNING id
+    """Insert raw post and return ID (skip if already exists based on shortcode in raw JSONB)"""
+    # First check if post with same shortcode already exists
+    check_query = """
+        SELECT id FROM raw_posts
+        WHERE raw->>'shortcode' = %(shortcode)s
+        AND platform = %(platform)s
+        LIMIT 1
     """
+
     with get_db_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(query, post)
-            return cur.fetchone()["id"]
+            # Extract shortcode from raw field
+            import json
+            raw_data = json.loads(post.get('raw', '{}')) if isinstance(post.get('raw'), str) else post.get('raw', {})
+            shortcode = raw_data.get('shortcode') or raw_data.get('external_id', '').split('_')[-1]
+
+            # Check for existing post
+            cur.execute(check_query, {
+                'shortcode': shortcode,
+                'platform': post.get('platform', 'instagram')
+            })
+            existing = cur.fetchone()
+
+            if existing:
+                logger.info(f"Raw post with shortcode '{shortcode}' already exists (duplicate), skipping")
+                return str(existing['id'])
+
+            # Insert new post
+            insert_query = """
+                INSERT INTO raw_posts (
+                    id, platform, handle, caption, media_urls, post_url,
+                    posted_at, raw, organization_id, created_at
+                ) VALUES (
+                    %(id)s, %(platform)s, %(handle)s, %(caption)s, %(media_urls)s::jsonb,
+                    %(post_url)s, %(posted_at)s::timestamptz, %(raw)s::jsonb, %(organization_id)s,
+                    COALESCE(%(created_at)s::timestamptz, NOW())
+                )
+                RETURNING id
+            """
+            cur.execute(insert_query, post)
+            result = cur.fetchone()
+            logger.info(f"Inserted new raw post with shortcode '{shortcode}': {post.get('post_url')}")
+            return result["id"]
 
 
 def get_all_raw_posts(limit: int = 50) -> List[Dict[str, Any]]:
     """Get all raw posts"""
     query = "SELECT * FROM raw_posts ORDER BY posted_at DESC LIMIT %s"
+    return execute_query(query, (limit,))
+
+
+def get_unprocessed_raw_posts(limit: int = 50) -> List[Dict[str, Any]]:
+    """
+    Get raw posts that haven't been processed for event extraction yet
+
+    Returns posts where status is NULL or 'pending'
+    Falls back to is_event IS NULL for backwards compatibility
+    """
+    query = """
+        SELECT * FROM raw_posts
+        WHERE (status IS NULL OR status = 'pending')
+           OR (status IS NULL AND is_event IS NULL)
+        ORDER BY posted_at DESC
+        LIMIT %s
+    """
     return execute_query(query, (limit,))
 
 
@@ -227,13 +296,147 @@ def get_raw_post_stats() -> List[Dict[str, Any]]:
     return execute_query(query)
 
 
+def get_posts_by_status(status: str, limit: int = 50) -> List[Dict[str, Any]]:
+    """
+    Get raw posts by processing status
+
+    Args:
+        status: One of: pending, processing, completed, failed, rate_limited
+        limit: Max number of posts to return
+
+    Returns:
+        List of raw posts with the given status
+    """
+    query = """
+        SELECT * FROM raw_posts
+        WHERE status = %s
+        ORDER BY posted_at DESC
+        LIMIT %s
+    """
+    return execute_query(query, (status, limit))
+
+
+def get_failed_posts_for_retry(max_attempts: int = 3, limit: int = 50) -> List[Dict[str, Any]]:
+    """
+    Get posts that failed processing and are eligible for retry
+
+    Args:
+        max_attempts: Maximum retry attempts before giving up
+        limit: Max number of posts to return
+
+    Returns:
+        Posts with status 'failed' or 'rate_limited' that haven't exceeded max attempts
+    """
+    query = """
+        SELECT * FROM raw_posts
+        WHERE (status = 'failed' OR status = 'rate_limited')
+          AND (attempts IS NULL OR attempts < %s)
+          AND (retry_after IS NULL OR retry_after <= NOW())
+        ORDER BY posted_at DESC
+        LIMIT %s
+    """
+    return execute_query(query, (max_attempts, limit))
+
+
+def update_post_status(
+    post_id: str,
+    status: str,
+    error_message: Optional[str] = None,
+    increment_attempts: bool = False,
+    retry_after_seconds: Optional[int] = None
+) -> bool:
+    """
+    Update processing status for a raw post
+
+    Args:
+        post_id: Raw post ID
+        status: One of: pending, processing, completed, failed, rate_limited
+        error_message: Optional error message for failed/rate_limited posts
+        increment_attempts: Whether to increment attempts counter
+        retry_after_seconds: Seconds to wait before retry (for rate_limited status)
+
+    Returns:
+        True if update was successful
+    """
+    # Build dynamic query based on parameters
+    updates = ["status = %s", "updated_at = NOW()"]
+    params = [status]
+
+    # Update timestamps based on status
+    if status == "processing":
+        updates.append("processing_started_at = NOW()")
+    elif status in ("completed", "failed"):
+        updates.append("processing_completed_at = NOW()")
+
+    # Handle error message
+    if error_message is not None:
+        updates.append("error_message = %s")
+        params.append(error_message)
+    elif status == "pending":
+        # Clear error message when resetting to pending
+        updates.append("error_message = NULL")
+
+    # Increment attempts counter
+    if increment_attempts:
+        updates.append("attempts = COALESCE(attempts, 0) + 1")
+
+    # Set retry timestamp for rate-limited posts
+    if retry_after_seconds is not None and status == "rate_limited":
+        updates.append(f"retry_after = NOW() + INTERVAL '{retry_after_seconds} seconds'")
+
+    # Build final query
+    query = f"""
+        UPDATE raw_posts
+        SET {', '.join(updates)}
+        WHERE id = %s
+    """
+    params.append(post_id)
+
+    return execute_update(query, tuple(params)) > 0
+
+
+def get_queue_stats() -> Dict[str, Any]:
+    """
+    Get statistics about the processing queue
+
+    Returns:
+        Dict with counts for each processing status
+    """
+    query = """
+        SELECT
+            status,
+            COUNT(*) as count,
+            AVG(attempts) as avg_attempts
+        FROM raw_posts
+        GROUP BY status
+    """
+    results = execute_query(query)
+
+    # Convert to dict
+    stats = {
+        "total": 0,
+        "by_status": {},
+    }
+
+    for row in results:
+        status_val = row.get("status") or "unknown"
+        count = row.get("count", 0)
+        stats["by_status"][status_val] = {
+            "count": count,
+            "avg_attempts": float(row.get("avg_attempts") or 0),
+        }
+        stats["total"] += count
+
+    return stats
+
+
 # ============================================================================
 # EVENTS TABLE OPERATIONS
 # ============================================================================
 
 
 def insert_event(event: Dict[str, Any]) -> str:
-    """Insert event and return ID"""
+    """Insert event and return ID (skip if already exists)"""
     query = """
         INSERT INTO events (
             id, title, start_at, end_at, location, description,
@@ -247,12 +450,18 @@ def insert_event(event: Dict[str, Any]) -> str:
             COALESCE(%(created_at)s::timestamptz, NOW()),
             COALESCE(%(updated_at)s::timestamptz, NOW())
         )
+        ON CONFLICT (id) DO NOTHING
         RETURNING id
     """
     with get_db_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(query, event)
-            return cur.fetchone()["id"]
+            result = cur.fetchone()
+            # If conflict occurred, result will be None
+            if result is None:
+                logger.info(f"Event {event.get('id')} already exists, skipping")
+                return event.get('id')
+            return result["id"]
 
 
 def get_all_events(limit: int = 50) -> List[Dict[str, Any]]:

@@ -1,4 +1,3 @@
-import google.generativeai as genai
 from datetime import datetime
 import logging
 from typing import Optional, Dict
@@ -7,17 +6,16 @@ import uuid
 
 from app.config import Config
 from app.memory import Event, get_organization_id_by_handle
+from app.llm_client import LLMClient
 
 logger = logging.getLogger(__name__)
-
-genai.configure(api_key=Config.GEMINI_API_KEY)
 
 
 class EventExtractor:
     """Extract structured event data using LLM"""
 
     def __init__(self):
-        self.model = genai.GenerativeModel(Config.GEMINI_MODEL)
+        self.llm = LLMClient()
 
     def extract_event(
         self,
@@ -56,9 +54,8 @@ class EventExtractor:
                 posted_at=posted_at,
             )
 
-            # Call Gemini
-            response = self.model.generate_content(extraction_prompt)
-            result_text = response.text.strip()
+            # Call LLM with fallback support
+            result_text = self.llm.generate(extraction_prompt).strip()
 
             # Clean markdown if present
             if result_text.startswith("```json"):
@@ -70,6 +67,23 @@ class EventExtractor:
             # Parse JSON
             extracted = json.loads(result_text)
 
+            # Check if post is actually an event
+            if not extracted.get("is_event", True):  # Default to True for backward compatibility
+                logger.info(f"Post {post_id} is not an event announcement: {extracted.get('evidence', {}).get('is_event_reasoning', 'No reason provided')}")
+                return None
+
+            # PRE-VALIDATION: Check minimum requirements BEFORE creating event
+            # This catches missing data before fallback title generation
+            has_date = extracted.get("start_at") is not None
+            has_title = extracted.get("title") is not None
+            has_location = extracted.get("location") is not None
+
+            # Relaxed validation: event needs EITHER (date + title) OR (date + location)
+            # Date is almost always required except for very vague announcements
+            if not has_date and not (has_title and has_location):
+                logger.info(f"Post {post_id} lacks minimum event info (date or title+location), skipping")
+                return None
+
             # Validate and create Event
             event = self._create_event_from_extraction(
                 post_id=post_id,
@@ -77,7 +91,19 @@ class EventExtractor:
                 extracted=extracted,
                 post_url=post_url,
                 image_urls=image_urls,
+                caption=caption,
             )
+
+            # POST-VALIDATION: After fallback title generation, verify event still meets requirements
+            # Require: title + (date OR location)
+            # This ensures user-facing events always have a title for display
+            if not event.title:
+                logger.info(f"Post {post_id} has no title even after fallback generation, skipping")
+                return None
+
+            if not event.start_at and not event.location:
+                logger.info(f"Post {post_id} has title but no date or location, skipping")
+                return None
 
             logger.info(
                 f"Extracted event: {event.title} (confidence: {event.confidence})"
@@ -116,11 +142,28 @@ class EventExtractor:
 You are an event extraction specialist. Extract structured event information from the following Instagram post data.
 
 **CRITICAL RULES:**
-1. Only extract information you are HIGHLY CONFIDENT about
-2. If unsure about ANY field, return null and low confidence (< 0.5)
-3. Do NOT guess or infer - only extract explicitly stated information
-4. For dates/times: preserve original format, include full datetime if possible
-5. Confidence scores: 0.0-1.0 where 1.0 = absolutely certain
+1. ONE Instagram post = ONE event ONLY (unless the post explicitly announces multiple separate events)
+2. Multiple images in a post show different views/details of the SAME event, not different events
+3. FIRST determine if this post is announcing an EVENT or just general information
+4. An EVENT must have at least a DATE/TIME and either a TITLE or LOCATION
+5. General announcements, memes, shoutouts, thank-you posts, recaps are NOT events
+6. If NOT an event, return: {{"is_event": false, "confidence": {{}}, "evidence": {{"is_event_reasoning": "explanation"}}}}
+7. Only extract information you are HIGHLY CONFIDENT about
+8. If unsure about ANY field EXCEPT TITLE, return null and low confidence (< 0.5)
+9. For dates/times: preserve original format, include full datetime if possible
+10. Confidence scores: 0.0-1.0 where 1.0 = absolutely certain
+
+**TITLE EXTRACTION (CRITICAL):**
+- You MUST attempt to extract or infer a title for every event
+- Look for title in: Instagram caption first, then OCR text, then vision analysis
+- If no explicit title exists, infer one from the event description or type
+- Examples of title inference:
+  * Caption: "Join us for a workshop on 3D modeling" → Title: "3D Modeling Workshop"
+  * Caption: "Hacknights every Wednesday 5-8pm" → Title: "Hacknights"
+  * Caption: "Come to our meeting this Friday" → Title: "Project Meeting" or "Club Meeting"
+  * OCR: "GAME DEV SOCIAL" → Title: "Game Dev Social"
+- ONLY return null for title if the post provides NO context about what the event is
+- If you extract a title, set confidence to at least 0.7
 
 **Post Context:**
 - Club/Venue: @{organization_handle}
@@ -138,34 +181,118 @@ You are an event extraction specialist. Extract structured event information fro
 
 **Extract the following as JSON:**
 {{
+  "is_event": true/false,
   "title": "Event name/title (null if uncertain)",
-  "start_at": "ISO 8601 datetime string (null if uncertain) - infer year from posted_at if not specified",
+  "start_at": "ISO 8601 datetime string - MUST include date even if time unknown (use T00:00:00 for midnight), null ONLY if date cannot be determined",
   "end_at": "ISO 8601 datetime string (null if uncertain)",
   "location": "Venue/location name (null if uncertain)",
   "description": "Brief event description (null if uncertain)",
   "confidence": {{
     "title": 0.0-1.0,
-    "start_at": 0.0-1.0,
+    "start_at": 0.0-1.0 (confidence is for DATE accuracy, not time precision - use 0.7+ if date is known even without exact time),
     "location": 0.0-1.0
   }},
   "evidence": {{
+    "is_event_reasoning": "Why this is/isn't an event announcement",
     "title_source": "Where you found the title (caption/ocr/vision)",
-    "date_source": "Where you found the date",
+    "date_source": "Where you found the date (include calculation if relative date)",
     "location_source": "Where you found the location",
-    "notes": "Any extraction notes or ambiguities"
+    "notes": "Any extraction notes or ambiguities (mention if time is unknown and set to midnight)"
   }}
 }}
 
-**Date Parsing Guidance:**
+**Date Parsing Guidance (CRITICAL):**
 - If only day/month given, infer year from posted_at date
-- If only time given, assume posted_at date
-- If relative date like "This Friday", calculate from posted_at
-- Format as ISO 8601: "2026-01-15T22:00:00"
+- If relative date like "This Friday" or "next Tuesday", calculate from posted_at
+- **IMPORTANT: If you can infer a DATE but not a TIME, set time to 00:00:00 (midnight)**
+  * Example: "This Friday" → "2026-01-17T00:00:00" (NOT null)
+  * Example: "January 15th" → "2026-01-15T00:00:00" (NOT null)
+  * Example: "Tuesday" → "2026-01-13T00:00:00" (NOT null)
+- Only set start_at to null if you CANNOT determine the date at all
+- Format as ISO 8601: "2026-01-15T22:00:00" or "2026-01-15T00:00:00"
 - If timezone not specified, assume local time (don't include timezone)
+- Set confidence based on date certainty, not time precision:
+  * Date + Time known: confidence 0.9+
+  * Date known, time unknown (set to midnight): confidence 0.7-0.8
+  * Date uncertain: confidence < 0.5 or null
 
 Return ONLY valid JSON, no additional text.
 """
         return prompt
+
+    def _generate_fallback_title(
+        self, caption: str, description: Optional[str], location: Optional[str]
+    ) -> Optional[str]:
+        """
+        Generate a fallback title from caption or description
+
+        Strategy:
+        1. Look for common event keywords in caption (workshop, meeting, social, night, etc.)
+        2. Extract first sentence from description
+        3. Use location as last resort
+
+        Returns:
+            Generated title (max 60 chars) or None
+        """
+        import re
+
+        # Try caption first
+        if caption:
+            caption_lower = caption.lower()
+
+            # Common event type patterns
+            event_patterns = [
+                (r'\b(workshop|workshops)\b', 'Workshop'),
+                (r'\b(meeting|meetings)\b', 'Meeting'),
+                (r'\b(social|socials)\b', 'Social'),
+                (r'\b(hacknight|hacknights)\b', 'Hacknight'),
+                (r'\b(night|nights)\b', 'Night'),
+                (r'\b(session|sessions)\b', 'Session'),
+                (r'\b(event|events)\b', 'Event'),
+                (r'\b(gathering|gatherings)\b', 'Gathering'),
+                (r'\b(meetup|meetups)\b', 'Meetup'),
+                (r'\b(game jam|gamejam)\b', 'Game Jam'),
+                (r'\b(competition|contest)\b', 'Competition'),
+                (r'\b(tournament)\b', 'Tournament'),
+                (r'\b(showcase)\b', 'Showcase'),
+                (r'\b(expo|exhibition)\b', 'Expo'),
+                (r'\b(talk|presentation)\b', 'Talk'),
+                (r'\b(seminar)\b', 'Seminar'),
+                (r'\b(panel)\b', 'Panel'),
+                (r'\b(demo day)\b', 'Demo Day'),
+            ]
+
+            # Check for event type keywords
+            for pattern, event_type in event_patterns:
+                if re.search(pattern, caption_lower):
+                    # Try to extract topic/subject before the keyword
+                    # e.g., "3D modeling workshop" -> "3D Modeling Workshop"
+                    match = re.search(rf'(\w[\w\s]{{0,30}}?)\s*{pattern}', caption_lower, re.IGNORECASE)
+                    if match:
+                        topic = match.group(1).strip().title()
+                        if len(topic) > 3:  # Ensure meaningful topic
+                            title = f"{topic} {event_type}"
+                            return title[:60]  # Max 60 chars
+                    # Fallback to just the event type
+                    return event_type
+
+            # If no pattern match, try first sentence (up to first period or newline)
+            first_sentence = re.split(r'[.\n!]', caption)[0].strip()
+            if first_sentence and len(first_sentence) >= 10 and len(first_sentence) <= 60:
+                # Capitalize properly
+                return first_sentence[:60]
+
+        # Try description second
+        if description:
+            first_sentence = re.split(r'[.\n!]', description)[0].strip()
+            if first_sentence and len(first_sentence) >= 10 and len(first_sentence) <= 60:
+                return first_sentence[:60]
+
+        # Last resort: use location + "Event"
+        if location:
+            return f"Event at {location}"[:60]
+
+        return None
 
     def _create_event_from_extraction(
         self,
@@ -174,6 +301,7 @@ Return ONLY valid JSON, no additional text.
         extracted: Dict,
         post_url: str,
         image_urls: list[str],
+        caption: str = "",
     ) -> Event:
         """Create Event object from extracted data"""
 
@@ -185,9 +313,27 @@ Return ONLY valid JSON, no additional text.
         if confidence.get("title", 0) < Config.MIN_CONFIDENCE_THRESHOLD:
             title = None
 
+        # SMART FALLBACK: Generate title from caption/description if null
+        if not title:
+            title = self._generate_fallback_title(
+                caption=caption,
+                description=extracted.get("description"),
+                location=extracted.get("location"),
+            )
+            if title:
+                logger.info(f"Generated fallback title: {title}")
+                confidence["title"] = 0.65  # Medium confidence for generated titles
+
         start_at = extracted.get("start_at")
-        if confidence.get("start_at", 0) < Config.MIN_CONFIDENCE_THRESHOLD:
+        # Be more lenient with date confidence - dates without times are still valuable
+        # Lower threshold to 0.5 instead of default MIN_CONFIDENCE_THRESHOLD (0.6)
+        if confidence.get("start_at", 0) < 0.5:
             start_at = None
+        elif start_at:
+            # Ensure start_at has time component (default to midnight if missing)
+            if "T" not in start_at:
+                start_at = f"{start_at}T00:00:00"
+                logger.info(f"Added midnight time to date: {start_at}")
 
         location = extracted.get("location")
         if confidence.get("location", 0) < Config.MIN_CONFIDENCE_THRESHOLD:
@@ -217,7 +363,7 @@ Return ONLY valid JSON, no additional text.
 
 
 def extract_event_from_post(
-    post_data: Dict, ocr_texts: Dict[str, str], vision_results: list[Dict]
+    post_data: Dict, ocr_texts: Dict[str, str], vision_results: list[Dict], upload_to_r2: bool = True
 ) -> Optional[Event]:
     """
     Main entry point for event extraction
@@ -226,19 +372,48 @@ def extract_event_from_post(
         post_data: Raw post data dict
         ocr_texts: OCR results
         vision_results: Vision API results
+        upload_to_r2: Whether to upload flyer images to R2 (default: True)
 
     Returns:
         Event object or None
     """
     extractor = EventExtractor()
 
-    return extractor.extract_event(
+    posted_at_raw = post_data.get("posted_at")
+    if isinstance(posted_at_raw, datetime):
+        posted_at = posted_at_raw
+    elif isinstance(posted_at_raw, str):
+        posted_at = datetime.fromisoformat(posted_at_raw)
+    else:
+        posted_at = datetime.fromisoformat(str(posted_at_raw))
+
+    event = extractor.extract_event(
         post_id=post_data["id"],
         organization_handle=post_data["handle"],
         caption=post_data["caption"],
         ocr_texts=ocr_texts,
         vision_results=vision_results,
-        posted_at=datetime.fromisoformat(post_data["posted_at"]),
+        posted_at=posted_at,
         post_url=post_data["raw"]["post_url"],
         image_urls=post_data["media_urls"],
     )
+
+    # Upload flyer images to R2 if event was successfully extracted
+    if event and upload_to_r2:
+        from app.storage import upload_flyer_to_r2
+        r2_image_urls = []
+
+        for img_url in post_data.get("media_urls", []):
+            try:
+                r2_url = upload_flyer_to_r2(img_url, event.id)
+                r2_image_urls.append(r2_url)
+                logger.info(f"Uploaded flyer image to R2 for event {event.id}")
+            except Exception as e:
+                logger.warning(f"Failed to upload {img_url} to R2: {e}")
+                r2_image_urls.append(img_url)  # Fallback to original URL
+
+        # Replace Instagram URLs with R2 URLs
+        if r2_image_urls:
+            event.image_urls = r2_image_urls
+
+    return event

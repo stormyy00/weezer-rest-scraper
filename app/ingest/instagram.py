@@ -27,7 +27,7 @@ class InstagramIngester:
         # For production, consider adding login capability
 
     def fetch_posts_from_handle(
-        self, handle: str, max_posts: int = 10, days_back: int = 7
+        self, handle: str, max_posts: int = 3, days_back: int = 7
     ) -> List[RawPost]:
         """
         Fetch recent posts from a single Instagram handle
@@ -46,8 +46,20 @@ class InstagramIngester:
         try:
             profile = instaloader.Profile.from_username(self.loader.context, handle)
 
-            for idx, post in enumerate(profile.get_posts()):
-                if idx >= max_posts:
+            posts_collected = 0
+            for post in profile.get_posts():
+                # Skip pinned posts ONLY if they're older than the cutoff date
+                # This ensures we don't skip recent pinned posts, but also don't
+                # let old pinned posts take up slots
+                if hasattr(post, 'is_pinned') and post.is_pinned:
+                    if post.date < cutoff_date:
+                        logger.debug(f"Skipping old pinned post {post.shortcode} from @{handle} (posted {post.date.date()})")
+                        continue
+                    else:
+                        logger.debug(f"Including recent pinned post {post.shortcode} from @{handle} (posted {post.date.date()})")
+
+                # Check if we've collected enough posts
+                if posts_collected >= max_posts:
                     break
 
                 # Skip posts older than cutoff
@@ -87,6 +99,7 @@ class InstagramIngester:
                 )
 
                 posts.append(raw_post)
+                posts_collected += 1
                 logger.info(f"Fetched post {post.shortcode} from @{handle}")
 
             logger.info(f"Fetched {len(posts)} posts from @{handle}")

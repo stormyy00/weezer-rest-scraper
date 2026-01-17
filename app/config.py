@@ -16,6 +16,7 @@ class Config:
 
     # LLM API Configuration
     OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "")
+    OPENROUTER_API_KEY_ALT: str = os.getenv("OPENROUTER_API_KEY_ALT", "")
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 
     # Model fallback configuration (in priority order)
@@ -27,12 +28,17 @@ class Config:
         },
         {
             "provider": "openrouter",
-            "model": "moonshotai/kimi-k2:free",
+            "model": "meta-llama/llama-3.1-405b-instruct:free",
             "api_key_env": "OPENROUTER_API_KEY"
         },
         {
             "provider": "openrouter",
-            "model": "meta-llama/llama-3.1-405b-instruct:free",
+            "model": "openai/gpt-oss-20b:free",
+            "api_key_env": "OPENROUTER_API_KEY"
+        },
+        {
+            "provider": "openrouter",
+            "model": "moonshotai/kimi-k2:free",
             "api_key_env": "OPENROUTER_API_KEY"
         },
         # {
@@ -69,6 +75,17 @@ class Config:
 
     # Processing settings
     MIN_CONFIDENCE_THRESHOLD: float = 0.3  # Below this, discard field
+
+    # Queue processing settings
+    QUEUE_BATCH_SIZE: int = int(os.getenv("QUEUE_BATCH_SIZE", "10"))
+    QUEUE_MAX_ATTEMPTS: int = int(os.getenv("QUEUE_MAX_ATTEMPTS", "3"))
+
+    # Rate limiting settings (seconds between API calls)
+    VISION_API_DELAY: float = float(os.getenv("VISION_API_DELAY", "2.0"))
+    LLM_API_DELAY: float = float(os.getenv("LLM_API_DELAY", "1.0"))
+
+    # Retry delays (seconds) - exponential backoff
+    RETRY_DELAYS: List[int] = [60, 300, 900]  # 1min, 5min, 15min
 
     @classmethod
     def load_clubs_config(cls) -> None:
