@@ -58,28 +58,40 @@ async def get_raw_posts() -> List[Dict]:
 
 
 @router.post("/run")
-async def trigger_pipeline(batch_size: Optional[int] = None) -> Dict:
+async def trigger_pipeline(
+    batch_size: Optional[int] = None,
+    skip_ingestion: bool = True,
+    start_from_org: Optional[str] = None
+) -> Dict:
     """
     Manually trigger the agent pipeline (processes one batch)
 
     Query params:
         batch_size: Number of posts to process (default: Config.QUEUE_BATCH_SIZE=10)
+        skip_ingestion: Skip Instagram scraping, only process existing queue (default: True)
+        start_from_org: Resume Instagram scraping from this organization name (optional)
 
     Returns:
         Pipeline execution statistics
     """
-    logger.info(f"Manual pipeline trigger requested (batch_size={batch_size or 'default'})")
+    logger.info(
+        f"Manual pipeline trigger requested "
+        f"(batch_size={batch_size or 'default'}, skip_ingestion={skip_ingestion}, "
+        f"start_from_org={start_from_org or 'None'})"
+    )
     try:
         # Run the synchronous pipeline in a thread pool to avoid blocking the event loop
         loop = asyncio.get_event_loop()
 
-        # Pass batch_size if provided
-        if batch_size:
-            from functools import partial
-            pipeline_func = partial(execute_full_pipeline, batch_size=batch_size)
-            result = await loop.run_in_executor(None, pipeline_func)
-        else:
-            result = await loop.run_in_executor(None, execute_full_pipeline)
+        # Pass parameters to pipeline
+        from functools import partial
+        pipeline_func = partial(
+            execute_full_pipeline,
+            batch_size=batch_size,
+            skip_ingestion=skip_ingestion,
+            start_from_org=start_from_org
+        )
+        result = await loop.run_in_executor(None, pipeline_func)
 
         return {"success": True, "result": result}
     except Exception as e:

@@ -2,6 +2,7 @@ import logging
 from typing import Dict, Optional
 from datetime import datetime
 
+from app.config import Config
 from app.ingest.instagram import ingest_instagram_posts
 from app.extract.ocr import extract_ocr_text, OCRExtractor
 from app.extract.vision import interpret_flyer_images
@@ -18,12 +19,16 @@ from app import db
 logger = logging.getLogger(__name__)
 
 
-def execute_full_pipeline(batch_size: Optional[int] = None) -> Dict:
+def execute_full_pipeline(
+    batch_size: Optional[int] = None,
+    skip_ingestion: bool = False,
+    start_from_org: Optional[str] = None
+) -> Dict:
     """
     Execute the complete agent pipeline
 
     Pipeline steps:
-    1. Ingest Instagram posts
+    1. Ingest Instagram posts (optional - can be skipped)
     2. For each post:
        a. Extract OCR text from images
        b. Get vision interpretation of images
@@ -33,6 +38,8 @@ def execute_full_pipeline(batch_size: Optional[int] = None) -> Dict:
 
     Args:
         batch_size: Number of posts to process (default: Config.QUEUE_BATCH_SIZE)
+        skip_ingestion: If True, skip Instagram scraping and only process existing queue
+        start_from_org: Organization name to resume Instagram scraping from (optional)
 
     Returns:
         Dict with pipeline results and stats
@@ -55,11 +62,18 @@ def execute_full_pipeline(batch_size: Optional[int] = None) -> Dict:
     }
 
     try:
-        # STEP 1: Ingest Instagram posts
-        logger.info("Step 1: Ingesting Instagram posts...")
-        posts_fetched = ingest_instagram_posts()
-        stats["posts_fetched"] = posts_fetched
-        logger.info(f"Fetched {posts_fetched} posts")
+        # STEP 1: Ingest Instagram posts (optional)
+        if skip_ingestion:
+            logger.info("Step 1: Skipping Instagram ingestion (skip_ingestion=True)")
+            stats["posts_fetched"] = 0
+        else:
+            if start_from_org:
+                logger.info(f"Step 1: Ingesting Instagram posts (resuming from '{start_from_org}')...")
+            else:
+                logger.info("Step 1: Ingesting Instagram posts...")
+            posts_fetched = ingest_instagram_posts(start_from_org=start_from_org)
+            stats["posts_fetched"] = posts_fetched
+            logger.info(f"Fetched {posts_fetched} posts")
 
         # STEP 2: Process posts using queue system
         from app.queue_processor import QueueProcessor

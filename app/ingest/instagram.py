@@ -130,28 +130,58 @@ class InstagramIngester:
 
         return posts
 
-    def fetch_all_configured_handles(self) -> int:
+    def fetch_all_configured_handles(self, start_from_org: str = None) -> int:
         """
         Fetch posts from all approved organization handles and store in database
 
         Includes rate limit detection and backoff to avoid Instagram blocking
+
+        Args:
+            start_from_org: Organization name to resume from (skips orgs alphabetically before this)
 
         Returns:
             Number of posts fetched
         """
         total_fetched = 0
         rate_limited_count = 0
-        handles = db.get_approved_organization_handles()
+        skipped_count = 0
 
-        if not handles:
-            logger.warning("No approved organization handles found")
+        # Get all approved organizations (ordered by name)
+        all_orgs = db.get_all_organizations(status=1)
+
+        if not all_orgs:
+            logger.warning("No approved organizations found")
             return total_fetched
 
-        for idx, handle in enumerate(handles):
-            logger.info(f"Fetching posts from @{handle} ({idx + 1}/{len(handles)})...")
+        # If start_from_org specified, find the starting index
+        start_idx = 0
+        if start_from_org:
+            for idx, org in enumerate(all_orgs):
+                if org["name"].lower() == start_from_org.lower():
+                    start_idx = idx
+                    logger.info(f"Resuming from organization: {org['name']} (position {start_idx + 1}/{len(all_orgs)})")
+                    break
+            else:
+                logger.warning(f"Organization '{start_from_org}' not found, starting from beginning")
+                start_idx = 0
 
-            # Add delay between handles to avoid rate limiting
-            if idx > 0:
+            if start_idx > 0:
+                skipped_count = start_idx
+                logger.info(f"Skipping first {skipped_count} organizations")
+
+        for idx in range(start_idx, len(all_orgs)):
+            org = all_orgs[idx]
+            handle = org["instagram_handle"]
+            org_name = org["name"]
+
+            if not handle:
+                logger.warning(f"Organization '{org_name}' has no Instagram handle, skipping")
+                continue
+
+            logger.info(f"Fetching posts from @{handle} [{org_name}] ({idx + 1}/{len(all_orgs)})...")
+
+            # Add delay between handles to avoid rate limiting (skip delay for first in batch)
+            if idx > start_idx:
                 delay = Config.INSTAGRAM_HANDLE_DELAY
                 logger.debug(f"Waiting {delay}s before fetching next handle...")
                 time.sleep(delay)
@@ -177,10 +207,16 @@ class InstagramIngester:
                 # Detect Instagram rate limiting
                 if "401" in error_msg and "wait a few minutes" in error_msg.lower():
                     rate_limited_count += 1
+                    next_org = all_orgs[idx + 1] if idx + 1 < len(all_orgs) else None
+                    next_org_name = next_org["name"] if next_org else "end of list"
+
                     logger.warning(
-                        f"Instagram rate limit hit after {idx + 1} handles. "
-                        f"Successfully fetched {total_fetched} posts before rate limit. "
-                        f"Skipping remaining {len(handles) - idx - 1} handles."
+                        f"Instagram rate limit hit at organization '{org_name}'. "
+                        f"Successfully fetched {total_fetched} posts from {idx - start_idx + 1} handles. "
+                        f"Skipping remaining {len(all_orgs) - idx - 1} organizations."
+                    )
+                    logger.warning(
+                        f"To resume from where you left off, use: start_from_org='{next_org_name}'"
                     )
                     # Stop processing remaining handles to avoid further rate limiting
                     break
@@ -194,21 +230,24 @@ class InstagramIngester:
         if rate_limited_count > 0:
             logger.warning(
                 f"Instagram ingestion stopped early due to rate limiting. "
-                f"Fetched {total_fetched} posts from {idx + 1}/{len(handles)} handles. "
-                f"Run again in 15-30 minutes to fetch remaining handles."
+                f"Fetched {total_fetched} posts from {idx - start_idx + 1}/{len(all_orgs) - start_idx} handles. "
+                f"Run again in 15-30 minutes with the start_from_org parameter shown above."
             )
         else:
-            logger.info(f"Total posts fetched: {total_fetched} from {len(handles)} handles")
+            logger.info(f"Total posts fetched: {total_fetched} from {len(all_orgs) - start_idx} handles (skipped {skipped_count})")
 
         return total_fetched
 
 
-def ingest_instagram_posts() -> int:
+def ingest_instagram_posts(start_from_org: str = None) -> int:
     """
     Main entry point for Instagram ingestion
+
+    Args:
+        start_from_org: Organization name to resume from (optional)
 
     Returns:
         Number of posts fetched
     """
     ingester = InstagramIngester()
-    return ingester.fetch_all_configured_handles()
+    return ingester.fetch_all_configured_handles(start_from_org=start_from_org)
