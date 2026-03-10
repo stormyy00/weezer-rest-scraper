@@ -1,7 +1,9 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 import logging
 
+from app.config import Config
 from app.scheduler import start_scheduler, stop_scheduler
 
 # Configure logging
@@ -36,7 +38,24 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Import routes
+# CORS middleware — allows the TanStack Start frontend to call the API
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[Config.FRONTEND_URL],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# Public health check (outside protected router)
+@app.get("/api/")
+async def health_check():
+    """Health check endpoint (always public, no auth required)"""
+    return {"status": "healthy", "service": "Highlander Events API", "version": "0.1.0"}
+
+
+# Import and mount protected routes
 from app import routes
 
 app.include_router(routes.router, prefix="/api")

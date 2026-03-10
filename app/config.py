@@ -15,13 +15,13 @@ class Config:
     DATABASE_URL: str = os.getenv("DATABASE_URL", "")
 
     # LLM API Configuration
-    OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "")
+    OPENROUTER_API_KEY: str = "OPENROUTER_API_KEY"  
     OPENROUTER_API_KEY_ALT: str = os.getenv("OPENROUTER_API_KEY_ALT", "")
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 
     # Model fallback configuration (in priority order)
     LLM_MODELS: List[dict] = [
-        { 
+        {
             "provider": "openrouter",
             "model": "openai/gpt-oss-120b:free",
             "api_key_env": "OPENROUTER_API_KEY"
@@ -41,16 +41,16 @@ class Config:
             "model": "moonshotai/kimi-k2:free",
             "api_key_env": "OPENROUTER_API_KEY"
         },
-        # {
-        #     "provider": "gemini",
-        #     "model": "gemini-2.0-flash-exp",
-        #     "api_key_env": "GEMINI_API_KEY"
-        # },
-        # {
-        #     "provider": "gemini",
-        #     "model": "gemini-1.5-flash",
-        #     "api_key_env": "GEMINI_API_KEY"
-        # }
+        {
+            "provider": "gemini",
+            "model": "gemini-2.5-flash",
+            "api_key_env": "GEMINI_API_KEY"
+        },
+        {
+            "provider": "gemini",
+            "model": "gemini-2.5-flash-lite",
+            "api_key_env": "GEMINI_API_KEY"
+        }
     ]
 
     # Paths
@@ -71,6 +71,11 @@ class Config:
     R2_PUBLIC_URL: str = os.getenv("R2_PUBLIC_URL", "")
     R2_ACCOUNT_ID: str = os.getenv("R2_ACCOUNT_ID", "")
 
+    # Auth settings
+    AUTH_ENABLED: bool = os.getenv("AUTH_ENABLED", "false").lower() == "true"
+    JWKS_URL: str = os.getenv("JWKS_URL", "http://localhost:3000/api/auth/jwks")
+    FRONTEND_URL: str = os.getenv("FRONTEND_URL", "http://localhost:3000")
+
     # Scheduler settings
     SCHEDULER_INTERVAL_HOURS: int = 24
 
@@ -80,6 +85,10 @@ class Config:
     # Queue processing settings
     QUEUE_BATCH_SIZE: int = int(os.getenv("QUEUE_BATCH_SIZE", "5"))
     QUEUE_MAX_ATTEMPTS: int = int(os.getenv("QUEUE_MAX_ATTEMPTS", "3"))
+
+    # Batch extraction settings
+    ENABLE_BATCH_EXTRACTION: bool = os.getenv("ENABLE_BATCH_EXTRACTION", "false").lower() == "true"
+    BATCH_EXTRACTION_SIZE: int = int(os.getenv("BATCH_EXTRACTION_SIZE", "5"))
 
     # Rate limiting settings (seconds between API calls)
     # OpenRouter free tier: ~50 requests, so be conservative

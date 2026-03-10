@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from typing import Dict, List, Optional
 import logging
 from datetime import datetime
@@ -8,6 +8,7 @@ import re
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 
+from app.auth import verify_token
 from app.memory import (
     get_all_events,
     get_all_raw_posts,
@@ -26,13 +27,7 @@ from app.scheduler import get_scheduler_status
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
-
-
-@router.get("/")
-async def health_check():
-    """Health check endpoint"""
-    return {"status": "healthy", "service": "Highlander Events API", "version": "0.1.0"}
+router = APIRouter(dependencies=[Depends(verify_token)])
 
 
 @router.get("/events")

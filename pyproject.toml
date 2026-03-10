@@ -20,4 +20,5 @@ dependencies = [
     "psycopg[binary]>=3.2.3",
     "pytesseract>=0.3.13",
     "python-dotenv>=1.2.1",
+    "PyJWT[crypto]>=2.8.0",
 ]
