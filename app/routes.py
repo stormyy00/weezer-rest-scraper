@@ -22,7 +22,8 @@ from app.memory import (
     Organization,
     get_organization_by_handle,
 )
-from app.agent import execute_full_pipeline
+from app.agent import execute_full_pipeline, execute_redis_pipeline
+from app.config import Config
 from app.scheduler import get_scheduler_status
 
 logger = logging.getLogger(__name__)
@@ -75,20 +76,27 @@ async def trigger_pipeline(
         f"start_from_org={start_from_org or 'None'})"
     )
     try:
-        # Run the synchronous pipeline in a thread pool to avoid blocking the event loop
-        loop = asyncio.get_event_loop()
+        if Config.USE_REDIS_QUEUE:
+            # Redis mode: enqueue jobs asynchronously
+            result = await execute_redis_pipeline(
+                skip_ingestion=skip_ingestion,
+                start_from_org=start_from_org,
+            )
+            return {"success": True, "mode": "redis", "result": result}
+        else:
+            # Sync mode: run pipeline in thread pool
+            loop = asyncio.get_event_loop()
 
-        # Pass parameters to pipeline
-        from functools import partial
-        pipeline_func = partial(
-            execute_full_pipeline,
-            batch_size=batch_size,
-            skip_ingestion=skip_ingestion,
-            start_from_org=start_from_org
-        )
-        result = await loop.run_in_executor(None, pipeline_func)
+            from functools import partial
+            pipeline_func = partial(
+                execute_full_pipeline,
+                batch_size=batch_size,
+                skip_ingestion=skip_ingestion,
+                start_from_org=start_from_org
+            )
+            result = await loop.run_in_executor(None, pipeline_func)
 
-        return {"success": True, "result": result}
+            return {"success": True, "mode": "sync", "result": result}
     except Exception as e:
         logger.error(f"Pipeline execution failed: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
@@ -601,3 +609,65 @@ async def reset_post_status(post_id: str) -> Dict:
 
     logger.info(f"Reset post {post_id} to pending status")
     return {"success": True, "post_id": post_id, "new_status": "pending"}
+
+
+# --- Redis Queue Monitoring Endpoints ---
+
+
+@router.get("/queue/redis-status")
+async def get_redis_queue_status() -> Dict:
+    """
+    Get Redis queue status: connection health, worker info, and queue depths.
+    Only available when USE_REDIS_QUEUE=true.
+    """
+    if not Config.USE_REDIS_QUEUE:
+        return {"enabled": False, "message": "Redis queue is not enabled (USE_REDIS_QUEUE=false)"}
+
+    try:
+        from arq.connections import create_pool, RedisSettings
+
+        redis = await create_pool(RedisSettings.from_dsn(Config.REDIS_URL))
+
+        # Get queue info from arq
+        all_job_results = await redis.all_job_results()
+
+        # Categorize jobs
+        jobs_by_status = {"complete": 0, "in_progress": 0, "deferred": 0}
+        recent_results = []
+        for job in all_job_results:
+            if job.success:
+                jobs_by_status["complete"] += 1
+            elif job.result is None:
+                jobs_by_status["in_progress"] += 1
+            else:
+                jobs_by_status["deferred"] += 1
+
+            recent_results.append({
+                "job_id": job.job_id,
+                "function": job.function,
+                "success": job.success,
+                "finish_time": job.finish_time.isoformat() if job.finish_time else None,
+                "queue_name": job.queue_name,
+            })
+
+        # Get queued job count
+        queued_jobs = await redis.queued_jobs()
+        queued_count = len(queued_jobs) if queued_jobs else 0
+
+        await redis.close()
+
+        return {
+            "enabled": True,
+            "connected": True,
+            "queued_jobs": queued_count,
+            "job_results": jobs_by_status,
+            "recent_results": recent_results[-20:],  # Last 20 results
+        }
+
+    except Exception as e:
+        logger.error(f"Failed to get Redis status: {e}")
+        return {
+            "enabled": True,
+            "connected": False,
+            "error": str(e),
+        }

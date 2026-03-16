@@ -15,37 +15,37 @@ class Config:
     DATABASE_URL: str = os.getenv("DATABASE_URL", "")
 
     # LLM API Configuration
-    OPENROUTER_API_KEY: str = "OPENROUTER_API_KEY"  
+    OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "")
     OPENROUTER_API_KEY_ALT: str = os.getenv("OPENROUTER_API_KEY_ALT", "")
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 
     # Model fallback configuration (in priority order)
     LLM_MODELS: List[dict] = [
-        {
-            "provider": "openrouter",
-            "model": "openai/gpt-oss-120b:free",
-            "api_key_env": "OPENROUTER_API_KEY"
-        },
-        {
-            "provider": "openrouter",
-            "model": "meta-llama/llama-3.1-405b-instruct:free",
-            "api_key_env": "OPENROUTER_API_KEY"
-        },
-        {
-            "provider": "openrouter",
-            "model": "openai/gpt-oss-20b:free",
-            "api_key_env": "OPENROUTER_API_KEY"
-        },
-        {
-            "provider": "openrouter",
-            "model": "moonshotai/kimi-k2:free",
-            "api_key_env": "OPENROUTER_API_KEY"
-        },
-        {
-            "provider": "gemini",
-            "model": "gemini-2.5-flash",
-            "api_key_env": "GEMINI_API_KEY"
-        },
+        # {
+        #     "provider": "openrouter",
+        #     "model": "openai/gpt-oss-120b:free",
+        #     "api_key_env": "OPENROUTER_API_KEY"
+        # },
+        # {
+        #     "provider": "openrouter",
+        #     "model": "meta-llama/llama-3.1-405b-instruct:free",
+        #     "api_key_env": "OPENROUTER_API_KEY"
+        # },
+        # {
+        #     "provider": "openrouter",
+        #     "model": "openai/gpt-oss-20b:free",
+        #     "api_key_env": "OPENROUTER_API_KEY"
+        # },
+        # {
+        #     "provider": "openrouter",
+        #     "model": "moonshotai/kimi-k2:free",
+        #     "api_key_env": "OPENROUTER_API_KEY"
+        # },
+        # {
+        #     "provider": "gemini",
+        #     "model": "gemini-2.0-flash-exp",
+        #     "api_key_env": "GEMINI_API_KEY"
+        # },
         {
             "provider": "gemini",
             "model": "gemini-2.5-flash-lite",
@@ -99,6 +99,10 @@ class Config:
 
     # Retry delays (seconds) - exponential backoff
     RETRY_DELAYS: List[int] = [300, 1800, 3600]  # 5min, 30min, 1hour
+
+    # Redis queue settings (Upstash serverless Redis)
+    REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379")
+    USE_REDIS_QUEUE: bool = os.getenv("USE_REDIS_QUEUE", "false").lower() == "true"
 
     @classmethod
     def load_clubs_config(cls) -> None:
