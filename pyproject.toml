@@ -21,4 +21,6 @@ dependencies = [
     "pytesseract>=0.3.13",
     "python-dotenv>=1.2.1",
     "PyJWT[crypto]>=2.8.0",
+    "arq>=0.26",
+    "redis[hiredis]>=5.0",
 ]

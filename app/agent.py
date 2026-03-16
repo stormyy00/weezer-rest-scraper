@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from typing import Dict, Optional
 from datetime import datetime
@@ -158,6 +159,86 @@ def execute_full_pipeline(
             ocr.cleanup_temp_images()
         except Exception as e:
             logger.error(f"Failed to cleanup temp images: {e}")
+
+
+async def execute_redis_pipeline(
+    skip_ingestion: bool = False,
+    start_from_org: Optional[str] = None,
+) -> Dict:
+    """
+    Execute the pipeline via Redis queues (arq).
+
+    Instead of processing synchronously, enqueues ingestion jobs into Redis.
+    Workers process posts asynchronously through: ingestion → extraction → storage.
+
+    Returns immediately with job counts (processing happens in workers).
+    """
+    from arq.connections import create_pool, RedisSettings
+
+    start_time = datetime.now()
+    logger.info("=" * 60)
+    logger.info("STARTING REDIS PIPELINE")
+    logger.info("=" * 60)
+
+    stats = {
+        "start_time": start_time.isoformat(),
+        "mode": "redis_async",
+        "jobs_enqueued": 0,
+        "handles": [],
+    }
+
+    try:
+        redis = await create_pool(RedisSettings.from_dsn(Config.REDIS_URL))
+
+        if skip_ingestion:
+            # Enqueue extraction jobs for existing pending posts
+            pending_posts = db.get_unprocessed_raw_posts(limit=Config.QUEUE_BATCH_SIZE)
+            for post in pending_posts:
+                await redis.enqueue_job("extract_post", dict(post))
+                stats["jobs_enqueued"] += 1
+            logger.info(f"Enqueued {stats['jobs_enqueued']} pending posts for extraction")
+        else:
+            # Enqueue ingestion jobs (one per handle)
+            all_orgs = db.get_all_organizations(status=1)
+            if not all_orgs:
+                logger.warning("No approved organizations found")
+                return stats
+
+            # Handle start_from_org for resume
+            start_idx = 0
+            if start_from_org:
+                for idx, org in enumerate(all_orgs):
+                    if org["name"].lower() == start_from_org.lower():
+                        start_idx = idx
+                        break
+
+            for org in all_orgs[start_idx:]:
+                handle = org.get("instagram_handle")
+                if not handle:
+                    continue
+                await redis.enqueue_job("ingest_handle", handle, org.get("name", ""))
+                stats["handles"].append(handle)
+                stats["jobs_enqueued"] += 1
+
+            logger.info(f"Enqueued {stats['jobs_enqueued']} ingestion jobs")
+
+        await redis.close()
+
+        stats["end_time"] = datetime.now().isoformat()
+        stats["duration_seconds"] = (datetime.now() - start_time).total_seconds()
+
+        logger.info("=" * 60)
+        logger.info(f"REDIS PIPELINE: {stats['jobs_enqueued']} jobs enqueued")
+        logger.info("Processing will happen asynchronously in workers")
+        logger.info("=" * 60)
+
+        return stats
+
+    except Exception as e:
+        logger.error(f"Redis pipeline failed: {e}", exc_info=True)
+        stats["error"] = str(e)
+        stats["end_time"] = datetime.now().isoformat()
+        return stats
 
 
 def update_organization_statistics(handles: set[str] | None = None):

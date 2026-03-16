@@ -12,16 +12,28 @@ scheduler = BackgroundScheduler()
 
 def run_agent_pipeline():
     """
-    Main agent pipeline - imports here to avoid circular dependencies
+    Main agent pipeline - imports here to avoid circular dependencies.
+    Routes to Redis queue or sync processing based on USE_REDIS_QUEUE flag.
     """
-    from app.agent import execute_full_pipeline
+    if Config.USE_REDIS_QUEUE:
+        import asyncio
+        from app.agent import execute_redis_pipeline
 
-    logger.info("=== Scheduled agent pipeline starting ===")
-    try:
-        result = execute_full_pipeline()
-        logger.info(f"=== Scheduled pipeline complete: {result} ===")
-    except Exception as e:
-        logger.error(f"Scheduled pipeline failed: {e}", exc_info=True)
+        logger.info("=== Scheduled Redis pipeline starting ===")
+        try:
+            result = asyncio.run(execute_redis_pipeline())
+            logger.info(f"=== Scheduled Redis pipeline: {result.get('jobs_enqueued', 0)} jobs enqueued ===")
+        except Exception as e:
+            logger.error(f"Scheduled Redis pipeline failed: {e}", exc_info=True)
+    else:
+        from app.agent import execute_full_pipeline
+
+        logger.info("=== Scheduled agent pipeline starting ===")
+        try:
+            result = execute_full_pipeline()
+            logger.info(f"=== Scheduled pipeline complete: {result} ===")
+        except Exception as e:
+            logger.error(f"Scheduled pipeline failed: {e}", exc_info=True)
 
 
 def run_org_discovery():
