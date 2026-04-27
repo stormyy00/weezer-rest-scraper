@@ -601,3 +601,63 @@ async def reset_post_status(post_id: str) -> Dict:
 
     logger.info(f"Reset post {post_id} to pending status")
     return {"success": True, "post_id": post_id, "new_status": "pending"}
+
+
+@router.post("/admin/geocode-backfill")
+async def geocode_backfill() -> Dict:
+    """
+    Geocode all existing events that don't yet have coordinates.
+
+    Iterates over events with a non-null `location` and a null `location_type`
+    (or null coordinates) and runs them through `classify_and_geocode`,
+    updating the row in place.
+    """
+    from app import db
+    from app.geo import classify_and_geocode
+
+    rows = db.execute_query(
+        """
+        SELECT id, location FROM events
+        WHERE location IS NOT NULL AND location_type IS NULL
+        """
+    )
+
+    counts = {"on_campus": 0, "off_campus": 0, "virtual": 0}
+    for row in rows:
+        loc_type, lat, lng = classify_and_geocode(row["location"])
+        if loc_type is None:
+            continue
+        db.execute_update(
+            """
+            UPDATE events
+            SET latitude = %s, longitude = %s, location_type = %s, updated_at = NOW()
+            WHERE id = %s
+            """,
+            (lat, lng, loc_type, row["id"]),
+        )
+        counts[loc_type] += 1
+
+    total = sum(counts.values())
+    logger.info(f"Geocode backfill complete: {total} events updated ({counts})")
+    return {"updated": total, "by_type": counts, "examined": len(rows)}
+
+
+@router.get("/admin/unmapped-locations")
+async def unmapped_locations() -> List[Dict]:
+    """
+    List location strings that classified as off_campus.
+
+    Useful for expanding the building dictionary in `app/geo.py`. Returns
+    distinct off-campus locations sorted by event count descending.
+    """
+    from app import db
+
+    return db.execute_query(
+        """
+        SELECT location, COUNT(*) AS count
+        FROM events
+        WHERE location_type = 'off_campus' AND location IS NOT NULL
+        GROUP BY location
+        ORDER BY count DESC, location ASC
+        """
+    )
