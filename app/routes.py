@@ -604,23 +604,38 @@ async def reset_post_status(post_id: str) -> Dict:
 
 
 @router.post("/admin/geocode-backfill")
-async def geocode_backfill() -> Dict:
+async def geocode_backfill(scope: str = "upcoming") -> Dict:
     """
-    Geocode all existing events that don't yet have coordinates.
+    Geocode events that don't yet have coordinates.
 
-    Iterates over events with a non-null `location` and a null `location_type`
-    (or null coordinates) and runs them through `classify_and_geocode`,
-    updating the row in place.
+    Query param `scope`:
+      - "upcoming" (default): only current or future events (end_at >= now,
+        or start_at >= now when end_at is null). Cheap and matches what the
+        map view actually shows.
+      - "all": every event with a non-null location and null location_type.
     """
     from app import db
     from app.geo import classify_and_geocode
 
-    rows = db.execute_query(
-        """
-        SELECT id, location FROM events
-        WHERE location IS NOT NULL AND location_type IS NULL
-        """
-    )
+    if scope == "all":
+        rows = db.execute_query(
+            """
+            SELECT id, location FROM events
+            WHERE location IS NOT NULL AND location_type IS NULL
+            """
+        )
+    else:
+        rows = db.execute_query(
+            """
+            SELECT id, location FROM events
+            WHERE location IS NOT NULL
+              AND location_type IS NULL
+              AND (
+                (end_at IS NOT NULL AND end_at >= NOW())
+                OR (end_at IS NULL AND start_at IS NOT NULL AND start_at >= NOW())
+              )
+            """
+        )
 
     counts = {"on_campus": 0, "off_campus": 0, "virtual": 0}
     for row in rows:
@@ -638,8 +653,10 @@ async def geocode_backfill() -> Dict:
         counts[loc_type] += 1
 
     total = sum(counts.values())
-    logger.info(f"Geocode backfill complete: {total} events updated ({counts})")
-    return {"updated": total, "by_type": counts, "examined": len(rows)}
+    logger.info(
+        f"Geocode backfill ({scope}) complete: {total} events updated ({counts})"
+    )
+    return {"scope": scope, "examined": len(rows), "updated": total, "by_type": counts}
 
 
 @router.get("/admin/unmapped-locations")
