@@ -98,7 +98,7 @@ def run_instagram(ctx: JobContext) -> Dict[str, Any]:
         if ctx.counts.get("handles_failed", 0) == failed_before:  # failures already recorded an item
             ctx.bump("posts_fetched", len(posts))
             ctx.bump("handles_scraped")
-            ctx.item("organization", "scraped", target["org_id"], label, f"{len(posts)} posts")
+            ctx.item("organization", "scraped", target["org_id"], label, f"@{handle}: {len(posts)} posts")
         made_progress = True
         ctx.cursor["next_index"] = i + 1
         ctx.set_progress(i + 1)
