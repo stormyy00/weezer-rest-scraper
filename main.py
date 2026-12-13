@@ -23,12 +23,18 @@ async def lifespan(app: FastAPI):
 
     sync_organizations_from_config()
 
-    # Start scheduler (will run pipeline and discovery immediately)
+    # Background job runner: picks up queued/paused jobs from scrape_jobs
+    from app.jobs.runner import runner
+
+    runner.start()
+
+    # Scheduler only queues jobs; the runner does the work
     start_scheduler()
     yield
     # Shutdown
     logging.info("Shutting down application...")
     stop_scheduler()
+    runner.stop()
 
 
 app = FastAPI(

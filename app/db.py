@@ -250,25 +250,29 @@ def insert_raw_post(post: Dict[str, Any]) -> str:
             })
             existing = cur.fetchone()
 
+            from app.jobs.context import record_item, current_job_id
+
             if existing:
                 logger.info(f"Raw post with shortcode '{shortcode}' already exists (duplicate), skipping")
+                record_item("raw_post", "skipped", existing["id"], shortcode, "Already in database")
                 return str(existing['id'])
 
             # Insert new post
             insert_query = """
                 INSERT INTO raw_posts (
                     id, platform, handle, caption, media_urls, post_url,
-                    posted_at, raw, organization_id, created_at
+                    posted_at, raw, organization_id, created_at, job_id
                 ) VALUES (
                     %(id)s, %(platform)s, %(handle)s, %(caption)s, %(media_urls)s::jsonb,
                     %(post_url)s, %(posted_at)s::timestamptz, %(raw)s::jsonb, %(organization_id)s,
-                    COALESCE(%(created_at)s::timestamptz, NOW())
+                    COALESCE(%(created_at)s::timestamptz, NOW()), %(job_id)s
                 )
                 RETURNING id
             """
-            cur.execute(insert_query, post)
+            cur.execute(insert_query, {**post, "job_id": post.get("job_id") or current_job_id()})
             result = cur.fetchone()
             logger.info(f"Inserted new raw post with shortcode '{shortcode}': {post.get('post_url')}")
+            record_item("raw_post", "created", result["id"], shortcode)
             return result["id"]
 
 
@@ -403,7 +407,18 @@ def update_post_status(
     """
     params.append(post_id)
 
-    return execute_update(query, tuple(params)) > 0
+    updated = execute_update(query, tuple(params)) > 0
+
+    if updated:
+        from app.jobs.context import record_item, bump
+
+        if status == "completed":
+            bump("posts_processed")
+        elif status in ("failed", "rate_limited"):
+            bump(f"posts_{status}")
+            record_item("raw_post", status, post_id, detail=error_message)
+
+    return updated
 
 
 def get_queue_stats() -> Dict[str, Any]:
@@ -469,9 +484,13 @@ def insert_event(event: Dict[str, Any]) -> str:
             cur.execute(query, event)
             result = cur.fetchone()
             # If conflict occurred, result will be None
+            from app.jobs.context import record_item, bump
+
             if result is None:
                 logger.info(f"Event {event.get('id')} already exists, skipping")
                 return event.get('id')
+            record_item("event", "created", result["id"], event.get("title"))
+            bump("events_created")
             return result["id"]
 
 

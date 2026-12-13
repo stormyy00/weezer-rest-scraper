@@ -62,7 +62,17 @@ class Config:
     INSTAGRAM_HANDLES: List[str] = []
     MAX_POSTS_PER_HANDLE: int = 3
     DAYS_BACK: int = 3
-    INSTAGRAM_HANDLE_DELAY: float = 2.5  # Seconds between fetching handles to avoid rate limiting
+    INSTAGRAM_HANDLE_DELAY: float = float(os.getenv("INSTAGRAM_HANDLE_DELAY", "2.5"))  # Base seconds between handles; actual wait is random between 1x and 2x
+    INSTAGRAM_MAX_CONNECTION_ATTEMPTS: int = int(os.getenv("INSTAGRAM_MAX_CONNECTION_ATTEMPTS", "2"))
+    # Cooldowns (seconds) before an Instagram job resumes after a rate limit; after the last one the job fails
+    INSTAGRAM_COOLDOWNS: List[int] = [
+        int(x) for x in os.getenv("INSTAGRAM_COOLDOWNS", "900,1800,3600").split(",") if x.strip()
+    ]
+
+    # Job runner
+    JOB_POLL_SECONDS: float = float(os.getenv("JOB_POLL_SECONDS", "5"))
+    # POST /api/clear wipes every table; off unless explicitly enabled (local testing only)
+    ALLOW_CLEAR_ENDPOINT: bool = os.getenv("ALLOW_CLEAR_ENDPOINT", "false").lower() == "true"
 
     # r2 Storage settings
     R2_BUCKET_NAME: str = os.getenv("R2_BUCKET_NAME", "")

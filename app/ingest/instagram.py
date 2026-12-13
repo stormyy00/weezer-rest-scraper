@@ -1,14 +1,50 @@
 import instaloader
 from datetime import datetime, timedelta
-from typing import List
+from typing import List, Optional
 import logging
+import random
 import time
 
 from app.memory import RawPost, add_raw_post
 from app.config import Config
+from app.exceptions import InstagramRateLimitError
+from app.jobs.context import record_item, bump
 from app import db
 
 logger = logging.getLogger(__name__)
+
+_RATE_LIMIT_HINTS = ("wait a few minutes", "please wait", "too many requests", "429")
+
+
+class FailFastRateController(instaloader.RateController):
+    """
+    Instaloader's default 429 handling sleeps inside the request (often for many
+    minutes), which freezes the run and can't be cancelled. Raise instead so the
+    caller can pause the job and resume from the same handle later.
+    """
+
+    def handle_429(self, query_type: str) -> None:
+        raise instaloader.exceptions.TooManyRequestsException(
+            f"429 Too Many Requests ({query_type})"
+        )
+
+
+def is_rate_limit_error(err: Exception) -> bool:
+    """True for Instagram throttling: 429, or the 401 'Please wait a few minutes' response."""
+    if isinstance(err, instaloader.exceptions.TooManyRequestsException):
+        return True
+    if isinstance(err, instaloader.exceptions.ConnectionException):
+        msg = str(err).lower()
+        return any(hint in msg for hint in _RATE_LIMIT_HINTS) or (
+            "401" in msg and "unauthorized" in msg
+        )
+    return False
+
+
+def handle_delay() -> float:
+    """Randomized pause between handles (base to 2x base) so requests don't look scripted."""
+    base = Config.INSTAGRAM_HANDLE_DELAY
+    return random.uniform(base, base * 2)
 
 
 class InstagramIngester:
@@ -23,6 +59,8 @@ class InstagramIngester:
             download_comments=False,
             save_metadata=False,
             compress_json=False,
+            max_connection_attempts=Config.INSTAGRAM_MAX_CONNECTION_ATTEMPTS,
+            rate_controller=lambda ctx: FailFastRateController(ctx),
         )
         # Note: Instaloader works without login but is rate-limited
         # For production, consider adding login capability
@@ -116,17 +154,19 @@ class InstagramIngester:
 
         except instaloader.exceptions.ProfileNotExistsException:
             logger.error(f"Instagram profile @{handle} does not exist")
+            record_item("organization", "failed", label=f"@{handle}", detail="Instagram profile does not exist")
+            bump("handles_failed")
         except instaloader.exceptions.ConnectionException as e:
-            error_msg = str(e)
-            # Check if this is an Instagram rate limit (401 with "wait a few minutes")
-            if "401" in error_msg and ("wait a few minutes" in error_msg.lower() or "unauthorized" in error_msg.lower()):
-                logger.warning(f"Instagram rate limit detected for @{handle}")
-                # Re-raise so the caller can detect and stop processing
-                raise
-            else:
-                logger.error(f"Connection error fetching @{handle}: {e}")
+            if is_rate_limit_error(e):
+                logger.warning(f"Instagram rate limit detected for @{handle}: {e}")
+                raise InstagramRateLimitError(handle, str(e)) from e
+            logger.error(f"Connection error fetching @{handle}: {e}")
+            record_item("organization", "failed", label=f"@{handle}", detail=f"Connection error: {e}")
+            bump("handles_failed")
         except Exception as e:
             logger.error(f"Unexpected error fetching @{handle}: {e}")
+            record_item("organization", "failed", label=f"@{handle}", detail=str(e))
+            bump("handles_failed")
 
         return posts
 
@@ -180,11 +220,9 @@ class InstagramIngester:
 
             logger.info(f"Fetching posts from @{handle} [{org_name}] ({idx + 1}/{len(all_orgs)})...")
 
-            # Add delay between handles to avoid rate limiting (skip delay for first in batch)
+            # Randomized delay between handles to avoid rate limiting (skip for first in batch)
             if idx > start_idx:
-                delay = Config.INSTAGRAM_HANDLE_DELAY
-                logger.debug(f"Waiting {delay}s before fetching next handle...")
-                time.sleep(delay)
+                time.sleep(handle_delay())
 
             try:
                 posts = self.fetch_posts_from_handle(
@@ -192,37 +230,19 @@ class InstagramIngester:
                     max_posts=Config.MAX_POSTS_PER_HANDLE,
                     days_back=Config.DAYS_BACK,
                 )
-
-                # Check if we got an empty result (might be rate limited)
-                if not posts:
-                    # Check if this handle should have posts
-                    logger.debug(f"No posts fetched for @{handle} (could be rate limited or no recent posts)")
-
                 for post in posts:
                     add_raw_post(post)
                     total_fetched += 1
 
-            except instaloader.exceptions.ConnectionException as e:
-                error_msg = str(e)
-                # Detect Instagram rate limiting
-                if "401" in error_msg and "wait a few minutes" in error_msg.lower():
-                    rate_limited_count += 1
-                    next_org = all_orgs[idx + 1] if idx + 1 < len(all_orgs) else None
-                    next_org_name = next_org["name"] if next_org else "end of list"
-
-                    logger.warning(
-                        f"Instagram rate limit hit at organization '{org_name}'. "
-                        f"Successfully fetched {total_fetched} posts from {idx - start_idx + 1} handles. "
-                        f"Skipping remaining {len(all_orgs) - idx - 1} organizations."
-                    )
-                    logger.warning(
-                        f"To resume from where you left off, use: start_from_org='{next_org_name}'"
-                    )
-                    # Stop processing remaining handles to avoid further rate limiting
-                    break
-                else:
-                    logger.error(f"Connection error for @{handle}: {e}")
-                    continue
+            except InstagramRateLimitError:
+                rate_limited_count += 1
+                logger.warning(
+                    f"Instagram rate limit hit at organization '{org_name}'. "
+                    f"Fetched {total_fetched} posts before stopping. "
+                    f"To resume, use start_from_org='{org_name}' (this org was not fetched), "
+                    f"or start an Instagram job from the admin panel, which resumes on its own."
+                )
+                break
             except Exception as e:
                 logger.error(f"Error fetching @{handle}: {e}")
                 continue
@@ -230,7 +250,7 @@ class InstagramIngester:
         if rate_limited_count > 0:
             logger.warning(
                 f"Instagram ingestion stopped early due to rate limiting. "
-                f"Fetched {total_fetched} posts from {idx - start_idx + 1}/{len(all_orgs) - start_idx} handles. "
+                f"Fetched {total_fetched} posts from {idx - start_idx}/{len(all_orgs) - start_idx} handles. "
                 f"Run again in 15-30 minutes with the start_from_org parameter shown above."
             )
         else:
