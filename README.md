@@ -65,6 +65,15 @@ BATCH_EXTRACTION_SIZE=8
 QUEUE_BATCH_SIZE=5
 QUEUE_MAX_ATTEMPTS=3
 SCHEDULER_INTERVAL_HOURS=24
+
+# Instagram rate limits (optional)
+INSTAGRAM_HANDLE_DELAY=2.5            # base wait between handles; actual wait is random 1x-2x
+INSTAGRAM_COOLDOWNS=900,1800,3600     # pause lengths (s) after each rate limit; job fails after the last
+INSTAGRAM_MAX_CONNECTION_ATTEMPTS=2
+
+# Jobs / safety (optional)
+JOB_POLL_SECONDS=5
+ALLOW_CLEAR_ENDPOINT=false            # POST /api/clear wipes every table; local testing only
 ```
 
 ### Running
@@ -72,4 +81,50 @@ SCHEDULER_INTERVAL_HOURS=24
 ```bash
 # Start the server
 uvicorn main:app --reload --host 0.0.0.0 --port 8000
+```
+
+
+## Jobs
+
+Every scraper run is a tracked row in `scrape_jobs` (schema and migrations live in the
+weezer repo: `src/db/schemas/jobs.ts`; run its migrations before starting this service).
+One background thread runs jobs one at a time, so runs never overlap or block the API.
+
+| Type | What it does | Params |
+| --- | --- | --- |
+| `instagram` | Fetch posts for chosen handles or every approved org | `handles`, `max_posts`, `days_back`, `run_pipeline` |
+| `highlanderlink` | Discover orgs, backfill missing fields | `discover_new`, `rescrape_missing: ["instagram","profile_url"]` |
+| `pipeline` | OCR + LLM over pending posts, then retry failures | `batch_size`, `whole_queue`, `retry_failed` |
+| `retry` | Retry failed / rate-limited posts | none |
+
+Endpoints (admin role required when `AUTH_ENABLED=true`):
+
+- `POST /api/jobs` `{type, params}`, `GET /api/jobs`, `GET /api/jobs/{id}` (with logs, items, alerts)
+- `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/rerun`
+- `GET /api/scheduler`, `POST /api/scheduler/{id}/run-now|pause|resume` (pauses reset on restart)
+- `/run`, `/run-all`, `/discover-orgs`, `/queue/retry` still work and now queue a job and return its id
+
+**Instagram rate limits.** A 429 or "Please wait a few minutes" pauses the job at the
+handle that was refused (that handle is retried, not skipped) and it resumes on its own after
+15, 30, then 60 minutes. If it is still blocked after the last cooldown the job fails with a
+`job_blocked` alert. Finishing any handle after a resume resets the cooldown ladder.
+
+**Alerts** are rows in `alerts` (shown in the weezer notification bell): `job_succeeded`,
+`job_partial`, `job_failed`, `rate_limited`, `job_blocked`. A row in `notification_rules`
+with `in_app = false` mutes that kind.
+
+### Test console
+
+Open `http://localhost:8000/console` to try every endpoint (the list comes from
+`/openapi.json`), start jobs, watch a job's live log and items, use the schedule
+controls, and see insights (success rate, average duration and rate limits by job
+type, and the handles that keep failing). The page has no login. When
+`AUTH_ENABLED=true`, paste a bearer token in its header. Set `ENABLE_CONSOLE=false`
+to hide it.
+
+### Tests
+
+```bash
+# Needs a throwaway Postgres with weezer's schema applied (bun run db:push there)
+TEST_DATABASE_URL=postgresql://... uv run pytest tests
 ```

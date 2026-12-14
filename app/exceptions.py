@@ -14,3 +14,15 @@ class TransientError(Exception):
 class PermanentError(Exception):
     """Raised for errors that won't succeed on retry (invalid data, 400 Bad Request)"""
     pass
+
+
+class InstagramRateLimitError(Exception):
+    """Instagram refused requests (HTTP 429, or 401 "Please wait a few minutes").
+
+    Raised instead of sleeping so a job can pause and resume later from the
+    same handle.
+    """
+
+    def __init__(self, handle: str, message: str):
+        super().__init__(f"Instagram rate limit at @{handle}: {message}")
+        self.handle = handle

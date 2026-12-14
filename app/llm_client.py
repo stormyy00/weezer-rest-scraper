@@ -4,7 +4,7 @@ LLM client with automatic fallback support for OpenRouter and Gemini
 import logging
 from typing import Optional, List, Dict, Any
 import time
-import google.generativeai as genai
+from google import genai
 from openai import OpenAI
 from app.config import Config
 from app.exceptions import RateLimitError
@@ -84,9 +84,9 @@ class LLMClient:
     ) -> Optional[str]:
         """Call Google Gemini API"""
         try:
-            genai.configure(api_key=api_key)
-            gemini_model = genai.GenerativeModel(model)
-            response = gemini_model.generate_content(prompt, **kwargs)
+            client = genai.Client(api_key=api_key)
+            config = kwargs.pop("config", None)
+            response = client.models.generate_content(model=model, contents=prompt, config=config)
             return response.text
 
         except Exception as e:

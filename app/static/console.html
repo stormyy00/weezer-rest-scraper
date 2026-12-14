@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scraper console</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --ink: #1b1f24; --muted: #667085; --line: #e4e7ec;
+    --blue: #1a3fb5; --green: #067647; --amber: #b54708; --red: #b42318; --gray: #475467;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0d1117; --card: #161b22; --ink: #e6edf3; --muted: #8b949e; --line: #30363d;
+            --blue: #6e9bff; --green: #3fb950; --amber: #d29922; --red: #f85149; --gray: #8b949e; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; gap: 16px; align-items: center; padding: 10px 20px; background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; }
+  nav { display: flex; gap: 4px; }
+  nav button { background: none; border: 0; padding: 6px 12px; border-radius: 6px; color: var(--muted); font: inherit; cursor: pointer; }
+  nav button.on { background: var(--bg); color: var(--ink); font-weight: 600; }
+  .spacer { flex: 1; }
+  .status { font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gray); display: inline-block; }
+  .dot.ok { background: var(--green); } .dot.bad { background: var(--red); }
+  main { padding: 20px; max-width: 1400px; margin: 0 auto; }
+  .grid { display: grid; gap: 16px; }
+  .g2 { grid-template-columns: 1fr 1fr; } .g3 { grid-template-columns: 2fr 1fr; }
+  @media (max-width: 1000px) { .g2, .g3 { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+  .card h2 { font-size: 14px; margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+  .stat .k { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .stat .v { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; font-size: 11px; text-transform: uppercase; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.click { cursor: pointer; } tr.click:hover td { background: var(--bg); } tr.sel td { background: var(--bg); }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 12px; font-weight: 600; background: var(--bg); color: var(--gray); white-space: nowrap; }
+  .b-succeeded, .b-ok, .b-created, .b-scraped, .b-info { color: var(--green); }
+  .b-running, .b-queued, .b-updated { color: var(--blue); }
+  .b-paused, .b-partial, .b-rate_limited, .b-warning { color: var(--amber); }
+  .b-failed, .b-error { color: var(--red); }
+  button.btn, select, input, textarea { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; }
+  button.btn { cursor: pointer; } button.btn:hover { background: var(--bg); }
+  button.primary { background: var(--blue); border-color: var(--blue); color: #fff; } button.primary:hover { opacity: .9; background: var(--blue); }
+  button.danger { color: var(--red); }
+  button:disabled { opacity: .5; cursor: default; }
+  textarea { width: 100%; font-family: var(--mono); font-size: 12px; min-height: 110px; }
+  label.f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+  label.f input, label.f select { color: var(--ink); }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .curl { position: relative; margin-top: 8px; }
+  .curl pre { padding-right: 64px; }
+  .curl .copy { position: absolute; top: 6px; right: 6px; font-size: 12px; padding: 2px 8px; }
+  .recipe { padding: 10px 0; border-top: 1px solid var(--line); } .recipe:first-of-type { border-top: 0; padding-top: 0; }
+  .recipe h3 { font-size: 13px; margin: 0 0 2px; } .recipe p { margin: 0; font-size: 12px; }
+  .muted { color: var(--muted); } .mono { font-family: var(--mono); font-size: 12px; }
+  pre { font-family: var(--mono); font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; overflow: auto; max-height: 520px; margin: 0; white-space: pre-wrap; word-break: break-word; }
+  .log { background: #0b0f14; color: #d0d7de; border-color: #0b0f14; max-height: 420px; }
+  .log .warning { color: #e3b341; } .log .error { color: #ff7b72; } .log .t { color: #6e7681; }
+  .bar { height: 8px; background: var(--bg); border-radius: 99px; overflow: hidden; } .bar > div { height: 100%; background: var(--blue); }
+  .ep { display: flex; gap: 8px; align-items: center; padding: 5px 8px; border-radius: 6px; cursor: pointer; font-family: var(--mono); font-size: 12px; }
+  .ep:hover, .ep.sel { background: var(--bg); }
+  .m { font-weight: 700; width: 46px; } .m-get { color: var(--green); } .m-post { color: var(--blue); } .m-put, .m-patch { color: var(--amber); } .m-delete { color: var(--red); }
+  .toast { position: fixed; right: 20px; bottom: 20px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.15); max-width: 420px; }
+  .toast.err { border-color: var(--red); color: var(--red); }
+  .hidden { display: none !important; }
+  .daybars { display: flex; gap: 6px; align-items: flex-end; height: 120px; padding-top: 8px; }
+  .daybars .d { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); height: 100%; }
+  .daybars .col { width: 100%; max-width: 40px; display: flex; flex-direction: column-reverse; border-radius: 4px 4px 0 0; overflow: hidden; }
+  .daybars .ok { background: var(--blue); } .daybars .pb { background: var(--red); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Scraper console</h1>
+  <nav id="tabs">
+    <button data-tab="overview" class="on">Overview</button>
+    <button data-tab="jobs">Jobs</button>
+    <button data-tab="insights">Insights</button>
+    <button data-tab="endpoints">Endpoints</button>
+    <button data-tab="curl">curl</button>
+  </nav>
+  <div class="spacer"></div>
+  <div class="status"><span id="health-dot" class="dot"></span><span id="health">checking…</span></div>
+  <input id="token" type="password" placeholder="Bearer token (only if AUTH_ENABLED)" style="width:260px" aria-label="Bearer token">
+</header>
+
+<main>
+  <!-- Overview -->
+  <section id="tab-overview">
+    <div class="stats" id="queue-stats"></div>
+    <div class="grid g3">
+      <div class="grid">
+        <div class="card">
+          <h2>Start a job</h2>
+          <div class="row" style="margin-bottom:8px">
+            <select id="job-type" aria-label="Job type">
+              <option value="instagram">instagram</option>
+              <option value="highlanderlink">highlanderlink</option>
+              <option value="pipeline">pipeline</option>
+              <option value="retry">retry</option>
+            </select>
+            <span class="muted" id="job-type-help"></span>
+          </div>
+          <textarea id="job-params" spellcheck="false" aria-label="Job params JSON"></textarea>
+          <div class="row" style="margin-top:8px">
+            <button class="btn primary" id="start-job">Start job</button>
+            <span class="muted">POST /api/jobs</span>
+          </div>
+          <div id="job-curl"></div>
+        </div>
+        <div class="card">
+          <h2>Recent jobs <button class="btn" data-goto="jobs">All jobs</button></h2>
+          <div id="recent-jobs"></div>
+        </div>
+      </div>
+      <div class="grid">
+        <div class="card"><h2>Job runner</h2><div id="runner"></div></div>
+        <div class="card"><h2>Schedule</h2><div id="schedule"></div></div>
+        <div class="card"><h2>Alerts</h2><div id="alerts"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Jobs -->
+  <section id="tab-jobs" class="hidden">
+    <div class="grid g2">
+      <div class="card">
+        <h2>Jobs
+          <span class="row">
+            <select id="f-status" aria-label="Status filter"><option value="">all statuses</option><option>queued</option><option>running</option><option>paused</option><option>succeeded</option><option>partial</option><option>failed</option><option>cancelled</option></select>
+            <select id="f-type" aria-label="Type filter"><option value="">all types</option><option>instagram</option><option>highlanderlink</option><option>pipeline</option><option>retry</option></select>
+          </span>
+        </h2>
+        <div id="jobs-table"></div>
+      </div>
+      <div class="card" id="job-detail"><p class="muted">Pick a job to see its log, items and alerts.</p></div>
+    </div>
+  </section>
+
+  <!-- Insights -->
+  <section id="tab-insights" class="hidden">
+    <div class="row" style="margin-bottom:12px">
+      <span class="muted">Window</span>
+      <select id="ins-days" aria-label="Days"><option value="1">1 day</option><option value="7" selected>7 days</option><option value="30">30 days</option><option value="90">90 days</option></select>
+    </div>
+    <div class="grid">
+      <div class="card"><h2>By job type</h2><div id="ins-type"></div></div>
+      <div class="grid g2">
+        <div class="card"><h2>Jobs per day <span class="muted" style="font-weight:400">blue = ok, red = failed or partial</span></h2><div id="ins-days-chart"></div></div>
+        <div class="card"><h2>Handles that keep failing</h2><div id="ins-handles"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Endpoints -->
+  <section id="tab-endpoints" class="hidden">
+    <div class="grid g3" style="grid-template-columns: 340px 1fr">
+      <div class="card"><h2>Endpoints <span class="muted" style="font-weight:400">from /openapi.json</span></h2><input id="ep-filter" placeholder="Filter…" style="width:100%;margin-bottom:8px"><div id="ep-list"></div></div>
+      <div class="card" id="ep-form"><p class="muted">Pick an endpoint to try it.</p></div>
+    </div>
+  </section>
+  <!-- curl recipes -->
+  <section id="tab-curl" class="hidden">
+    <div class="grid g2">
+      <div class="card"><h2>Run the scraper <span class="muted" style="font-weight:400">copy and paste into a terminal</span></h2><div id="curl-run"></div></div>
+      <div class="card"><h2>Check on and manage jobs</h2><div id="curl-manage"></div></div>
+    </div>
+  </section>
+</main>
+<div id="toast" class="toast hidden"></div>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const badge = (s) => `<span class="badge b-${esc(s)}">${esc(String(s).replace("_", " "))}</span>`;
+const ago = (iso) => {
+  if (!iso) return "—";
+  const d = (Date.now() - new Date(iso).getTime()) / 1000, f = d < 0, a = Math.abs(d);
+  const s = a < 60 ? `${Math.round(a)}s` : a < 3600 ? `${Math.round(a / 60)}m` : a < 86400 ? `${Math.round(a / 3600)}h` : `${Math.round(a / 86400)}d`;
+  return f ? `in ${s}` : `${s} ago`;
+};
+const dur = (a, b) => {
+  if (!a) return "—";
+  const s = Math.round(((b ? new Date(b) : new Date()) - new Date(a)) / 1000);
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m`;
+};
+const time = (iso) => new Date(iso).toLocaleTimeString([], { hour12: false });
+
+const tokenInput = $("#token");
+tokenInput.value = localStorage.getItem("scraper-token") || "";
+tokenInput.addEventListener("change", () => { localStorage.setItem("scraper-token", tokenInput.value.trim()); jobCurl(); if (selectedEp) epCurl(); refresh(); });
+
+async function api(method, path, body) {
+  const headers = { "Content-Type": "application/json" };
+  if (tokenInput.value.trim()) headers.Authorization = `Bearer ${tokenInput.value.trim()}`;
+  const t0 = performance.now();
+  const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const ms = Math.round(performance.now() - t0);
+  const text = await res.text();
+  let data; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  return { ok: res.ok, status: res.status, ms, data };
+}
+async function get(path) {
+  const r = await api("GET", path);
+  if (!r.ok) throw new Error(`${r.status} ${typeof r.data === "object" ? r.data?.detail ?? "" : r.data}`);
+  return r.data;
+}
+let toastTimer;
+function toast(msg, err = false) {
+  const t = $("#toast"); t.textContent = msg; t.className = `toast${err ? " err" : ""}`;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add("hidden"), 5000);
+}
+
+// ---------- curl ----------
+// Copyable curl commands. The bearer token is never pasted in; it reads $SCRAPER_TOKEN instead.
+const shq = (v) => `'${String(v).replace(/'/g, "'\\''")}'`;
+function curlFor(method, url, body) {
+  const parts = [`curl -sS -X ${method.toUpperCase()} ${shq(location.origin + url)}`];
+  if (tokenInput.value.trim()) parts.push(`-H "Authorization: Bearer $SCRAPER_TOKEN"`);
+  if (body !== undefined && body !== null) parts.push(`-H 'Content-Type: application/json'`, `-d ${shq(JSON.stringify(body))}`);
+  return parts.join(" \\\n  ");
+}
+const curlBlock = (cmd) => `<div class="curl"><pre class="mono">${esc(cmd)}</pre><button class="btn copy" data-copy="${esc(cmd)}">Copy</button></div>`;
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-copy]"); if (!b) return;
+  try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500); }
+  catch { toast("Couldn't copy. Select the text and copy it by hand.", true); }
+});
+const RECIPES = {
+  run: [
+    ["Scrape one Instagram handle", "Fetches recent posts for the handles you list. Add \"run_pipeline\": true to OCR and extract events right after.", "POST", "/api/jobs", { type: "instagram", params: { handles: ["ucrasa"], max_posts: 3, days_back: 7, run_pipeline: false } }],
+    ["Scrape every approved org", "Leaving out handles scrapes all approved orgs. Pauses and resumes by itself on Instagram rate limits.", "POST", "/api/jobs", { type: "instagram", params: { days_back: 7, run_pipeline: true } }],
+    ["Process pending posts", "Runs OCR and the LLM over posts waiting in the queue.", "POST", "/api/jobs", { type: "pipeline", params: { whole_queue: true, batch_size: 5, retry_failed: true } }],
+    ["Retry failed and rate-limited posts", "", "POST", "/api/jobs", { type: "retry", params: {} }],
+    ["Discover orgs from HighlanderLink", "", "POST", "/api/jobs", { type: "highlanderlink", params: { discover_new: true, rescrape_missing: [] } }],
+  ],
+  manage: [
+    ["List recent jobs", "Add ?status=running or ?type=instagram to filter.", "GET", "/api/jobs"],
+    ["Job detail with log and items", "Replace JOB_ID with an id from the list.", "GET", "/api/jobs/JOB_ID"],
+    ["Cancel a job", "", "POST", "/api/jobs/JOB_ID/cancel"],
+    ["Re-run a job with the same params", "", "POST", "/api/jobs/JOB_ID/rerun"],
+    ["Job runner status", "", "GET", "/api/jobs/runner"],
+    ["Queue counts", "", "GET", "/api/queue/stats"],
+    ["Recent alerts", "", "GET", "/api/alerts"],
+    ["Scheduled runs", "", "GET", "/api/scheduler"],
+  ],
+};
+function renderRecipes() {
+  const tokenNote = tokenInput.value.trim() ? `<p class="muted" style="margin-bottom:10px">Run <span class="mono">export SCRAPER_TOKEN=…</span> first. The token isn't included in the copied text.</p>` : "";
+  const list = (rs) => rs.map(([title, note, m, url, body]) => `<div class="recipe"><h3>${esc(title)}</h3>${note ? `<p class="muted">${esc(note)}</p>` : ""}${curlBlock(curlFor(m, url, body))}</div>`).join("");
+  $("#curl-run").innerHTML = tokenNote + list(RECIPES.run);
+  $("#curl-manage").innerHTML = list(RECIPES.manage);
+}
+
+// ---------- tabs ----------
+let tab = location.hash.slice(1) || "overview";
+function show(name) {
+  tab = name; location.hash = name;
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
+  document.querySelectorAll("main > section").forEach((s) => s.classList.toggle("hidden", s.id !== `tab-${name}`));
+  refresh();
+}
+document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
+document.addEventListener("click", (e) => { const g = e.target.closest("[data-goto]"); if (g) show(g.dataset.goto); });
+
+// ---------- start a job ----------
+const PRESETS = {
+  instagram: [{ handles: ["ucrasa"], max_posts: 3, days_back: 7, run_pipeline: false }, "Leave out handles to scrape every approved org."],
+  highlanderlink: [{ discover_new: true, rescrape_missing: [] }, 'rescrape_missing: "instagram", "profile_url"'],
+  pipeline: [{ whole_queue: false, batch_size: 5, retry_failed: true }, "OCR + LLM over pending posts."],
+  retry: [{}, "Retries failed and rate-limited posts."],
+};
+const jobType = $("#job-type");
+function jobCurl() {
+  let params; try { params = JSON.parse($("#job-params").value || "{}"); } catch { $("#job-curl").innerHTML = `<p class="muted" style="margin-top:8px">Fix the JSON to see the curl command.</p>`; return; }
+  $("#job-curl").innerHTML = curlBlock(curlFor("POST", "/api/jobs", { type: jobType.value, params }));
+}
+function setPreset() { const [p, help] = PRESETS[jobType.value]; $("#job-params").value = JSON.stringify(p, null, 2); $("#job-type-help").textContent = help; jobCurl(); }
+jobType.addEventListener("change", setPreset); $("#job-params").addEventListener("input", jobCurl); setPreset();
+$("#start-job").addEventListener("click", async () => {
+  let params;
+  try { params = JSON.parse($("#job-params").value || "{}"); } catch (e) { return toast(`Params are not valid JSON: ${e.message}`, true); }
+  const r = await api("POST", "/api/jobs", { type: jobType.value, params });
+  if (!r.ok) return toast(`${r.status}: ${JSON.stringify(r.data?.detail ?? r.data)}`, true);
+  toast(`Queued ${r.data.type} job ${r.data.id.slice(0, 8)}`);
+  selectedJob = r.data.id; show("jobs");
+});
+
+// ---------- overview ----------
+async function loadOverview() {
+  const [health, queue, runner, sched, jobs, alerts] = await Promise.allSettled([
+    get("/api/"), get("/api/queue/stats"), get("/api/jobs/runner"), get("/api/scheduler"), get("/api/jobs?limit=8"), get("/api/alerts?limit=8"),
+  ]);
+  if (queue.status === "fulfilled") {
+    const by = queue.value.by_status || {};
+    const c = (k) => by[k]?.count ?? 0;
+    $("#queue-stats").innerHTML = [["Pending", c("pending")], ["Processing", c("processing")], ["Completed", c("completed")], ["Failed", c("failed")], ["Rate limited", c("rate_limited")], ["Raw posts", queue.value.total]]
+      .map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v.toLocaleString()}</div></div>`).join("");
+  } else $("#queue-stats").innerHTML = `<div class="stat"><div class="k">Queue</div><div class="muted">${esc(queue.reason.message)}</div></div>`;
+  $("#runner").innerHTML = runner.status === "fulfilled"
+    ? `<div class="row">${badge(runner.value.running ? "running" : "failed")} ${runner.value.running ? "thread alive" : "thread not running"}</div>
+       <p class="muted" style="margin:8px 0 0">${runner.value.current_job_id ? `Working on <a href="#jobs" data-job="${runner.value.current_job_id}">${runner.value.current_job_id.slice(0, 8)}</a>` : "Idle"}</p>`
+    : `<p class="muted">${esc(runner.reason.message)}</p>`;
+  if (sched.status === "fulfilled") {
+    const js = sched.value.jobs || [];
+    $("#schedule").innerHTML = js.length ? js.map((s) => `
+      <div style="padding:6px 0;border-bottom:1px solid var(--line)">
+        <div class="row" style="justify-content:space-between"><strong>${esc(s.name)}</strong>${s.paused ? badge("paused") : ""}</div>
+        <div class="muted" style="font-size:12px">${esc(s.interval)} · ${s.paused ? "paused" : `next ${ago(s.next_run_time)}`} · <span class="mono">${esc(s.id)}</span></div>
+        <div class="row" style="margin-top:6px">
+          <button class="btn" data-sched="${esc(s.id)}" data-act="run-now">Run now</button>
+          <button class="btn" data-sched="${esc(s.id)}" data-act="${s.paused ? "resume" : "pause"}">${s.paused ? "Resume" : "Pause"}</button>
+        </div>
+      </div>`).join("") : `<p class="muted">Scheduler ${sched.value.running ? "has no jobs" : "is not running"}.</p>`;
+  } else $("#schedule").innerHTML = `<p class="muted">${esc(sched.reason.message)}</p>`;
+  $("#recent-jobs").innerHTML = jobs.status === "fulfilled" ? jobsTable(jobs.value, true) : `<p class="muted">${esc(jobs.reason.message)}</p>`;
+  $("#alerts").innerHTML = alerts.status === "fulfilled"
+    ? (alerts.value.length ? alerts.value.map((a) => `<div style="padding:6px 0;border-bottom:1px solid var(--line)">
+        <div class="row" style="justify-content:space-between"><span>${badge(a.severity)} <strong>${esc(a.title)}</strong></span><span class="muted" style="font-size:12px">${ago(a.created_at)}</span></div>
+        <div class="muted" style="font-size:12px">${esc(a.body)}</div>
+        ${a.job_id ? `<a href="#jobs" data-job="${a.job_id}" style="font-size:12px">job ${a.job_id.slice(0, 8)}</a>` : ""}</div>`).join("") : `<p class="muted">No alerts yet.</p>`)
+    : `<p class="muted">${esc(alerts.reason.message)}</p>`;
+  setHealth(health.status === "fulfilled", health.status === "fulfilled" ? `${health.value.service} ${health.value.version}` : health.reason.message);
+}
+function setHealth(ok, text) { $("#health-dot").className = `dot ${ok ? "ok" : "bad"}`; $("#health").textContent = text; }
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-sched]"); if (!b) return;
+  b.disabled = true;
+  const r = await api("POST", `/api/scheduler/${b.dataset.sched}/${b.dataset.act}`);
+  toast(r.ok ? `${b.dataset.act} ${b.dataset.sched}: done` : `${r.status}: ${JSON.stringify(r.data?.detail ?? r.data)}`, !r.ok);
+  refresh();
+});
+
+// ---------- jobs ----------
+let selectedJob = null;
+function jobsTable(jobs, compact = false) {
+  if (!jobs.length) return `<p class="muted">No jobs.</p>`;
+  return `<table><thead><tr><th>Job</th><th>Status</th><th>Progress</th>${compact ? "" : "<th>Trigger</th><th class='n'>Posts</th><th class='n'>Events</th>"}<th>Created</th><th>Duration</th></tr></thead><tbody>
+    ${jobs.map((j) => { const c = j.counts || {}; const pct = j.progress_total ? Math.round(100 * j.progress_current / j.progress_total) : (j.status === "succeeded" ? 100 : 0);
+      return `<tr class="click ${j.id === selectedJob ? "sel" : ""}" data-job="${j.id}">
+        <td><strong>${esc(j.type)}</strong><div class="mono muted">${j.id.slice(0, 8)}</div></td>
+        <td>${badge(j.status)}${j.status === "paused" && j.resume_at ? `<div class="muted" style="font-size:11px">resumes ${ago(j.resume_at)}</div>` : ""}</td>
+        <td style="min-width:90px"><div class="bar"><div style="width:${pct}%"></div></div><div class="muted" style="font-size:11px">${j.progress_current}/${j.progress_total}</div></td>
+        ${compact ? "" : `<td>${esc(j.trigger)}<div class="muted" style="font-size:11px">${esc(j.requested_by ?? "")}</div></td><td class="n">${c.posts_fetched ?? c.posts_processed ?? 0}</td><td class="n">${c.events_created ?? 0}</td>`}
+        <td class="muted">${ago(j.created_at)}</td><td class="muted">${dur(j.started_at, j.finished_at)}</td></tr>`; }).join("")}
+  </tbody></table>`;
+}
+document.addEventListener("click", (e) => {
+  const r = e.target.closest("[data-job]"); if (!r) return;
+  e.preventDefault(); selectedJob = r.dataset.job; if (tab !== "jobs") show("jobs"); else refresh();
+});
+["#f-status", "#f-type"].forEach((s) => $(s).addEventListener("change", () => refresh()));
+let logLevel = "all";
+async function loadJobs() {
+  const q = new URLSearchParams({ limit: "100" });
+  if ($("#f-status").value) q.set("status", $("#f-status").value);
+  if ($("#f-type").value) q.set("type", $("#f-type").value);
+  try { $("#jobs-table").innerHTML = jobsTable(await get(`/api/jobs?${q}`)); } catch (e) { $("#jobs-table").innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+  if (selectedJob) await loadJobDetail(selectedJob);
+}
+async function loadJobDetail(id) {
+  let j;
+  try { j = await get(`/api/jobs/${id}`); } catch (e) { $("#job-detail").innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+  const active = ["queued", "running", "paused"].includes(j.status);
+  const logBox = $("#job-log"); const atBottom = !logBox || logBox.scrollTop + logBox.clientHeight >= logBox.scrollHeight - 20;
+  const logs = j.logs.filter((l) => logLevel === "all" || l.level === logLevel);
+  const counts = Object.entries(j.counts || {});
+  $("#job-detail").innerHTML = `
+    <h2><span>${esc(j.type)} <span class="mono muted">${j.id}</span></span>
+      <span class="row">${active ? `<button class="btn danger" data-jact="cancel">Cancel</button>` : ""}<button class="btn" data-jact="rerun">Run again</button></span></h2>
+    <div class="row" style="margin-bottom:8px">${badge(j.status)}
+      <span class="muted">${esc(j.trigger)}${j.requested_by ? ` by ${esc(j.requested_by)}` : ""} · created ${ago(j.created_at)} · ${dur(j.started_at, j.finished_at)}</span></div>
+    ${j.status === "paused" ? `<p class="badge b-paused" style="display:block;border-radius:6px;padding:6px 10px">Paused by rate limit, resumes ${ago(j.resume_at)} (cooldown ${j.cooldowns}). Resumes at handle ${(j.cursor?.next_index ?? 0) + 1} of ${j.cursor?.handles?.length ?? "?"}.</p>` : ""}
+    ${j.error ? `<pre style="color:var(--red);margin-bottom:8px">${esc(j.error)}</pre>` : ""}
+    <div class="bar" style="margin:6px 0 2px"><div style="width:${j.progress_total ? Math.round(100 * j.progress_current / j.progress_total) : 0}%"></div></div>
+    <div class="muted" style="font-size:12px;margin-bottom:10px">${j.progress_current} of ${j.progress_total}</div>
+    <div class="stats">${counts.length ? counts.map(([k, v]) => `<div class="stat"><div class="k">${esc(k.replaceAll("_", " "))}</div><div class="v">${esc(v)}</div></div>`).join("") : `<span class="muted">No counts yet.</span>`}</div>
+    <h2>Log <span class="row">${["all", "info", "warning", "error"].map((l) => `<button class="btn" data-lvl="${l}" ${l === logLevel ? "disabled" : ""}>${l}</button>`).join("")}</span></h2>
+    <pre class="log" id="job-log">${logs.map((l) => `<span class="t">${time(l.created_at)}</span> <span class="${l.level}">${esc(l.level.toUpperCase().padEnd(7))}</span> ${esc(l.message)}`).join("\n") || "No log lines."}</pre>
+    <h2 style="margin-top:14px">Items (${j.items.length})</h2>
+    ${j.items.length ? `<table><thead><tr><th>Action</th><th>Kind</th><th>Item</th><th>Detail</th></tr></thead><tbody>${j.items.slice(-300).map((i) => `<tr><td>${badge(i.action)}</td><td>${esc(i.kind)}</td><td>${esc(i.label ?? "")}<div class="mono muted">${esc(i.entity_id ?? "")}</div></td><td class="muted">${esc(i.detail ?? "")}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">None.</p>`}
+    <h2 style="margin-top:14px">Params and cursor</h2>
+    <pre>${esc(JSON.stringify({ params: j.params, cursor: j.cursor?.handles ? { next_index: j.cursor.next_index, handles: j.cursor.handles.length } : j.cursor }, null, 2))}</pre>
+    <h2 style="margin-top:14px">Alerts (${j.alerts.length})</h2>
+    ${j.alerts.map((a) => `<div style="padding:4px 0">${badge(a.severity)} ${esc(a.title)} <span class="muted">${esc(a.body ?? "")}</span></div>`).join("") || `<p class="muted">None.</p>`}`;
+  const nb = $("#job-log"); if (nb && atBottom) nb.scrollTop = nb.scrollHeight;
+}
+document.addEventListener("click", async (e) => {
+  const lv = e.target.closest("[data-lvl]"); if (lv) { logLevel = lv.dataset.lvl; return loadJobDetail(selectedJob); }
+  const b = e.target.closest("[data-jact]"); if (!b || !selectedJob) return;
+  const r = await api("POST", `/api/jobs/${selectedJob}/${b.dataset.jact}`);
+  if (!r.ok) return toast(`${r.status}: ${JSON.stringify(r.data?.detail ?? r.data)}`, true);
+  if (b.dataset.jact === "rerun") { selectedJob = r.data.id; toast(`Queued job ${r.data.id.slice(0, 8)}`); } else toast("Cancel requested");
+  refresh();
+});
+
+// ---------- insights ----------
+$("#ins-days").addEventListener("change", () => refresh());
+async function loadInsights() {
+  let d;
+  try { d = await get(`/api/jobs/insights?days=${$("#ins-days").value}`); } catch (e) { $("#ins-type").innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+  $("#ins-type").innerHTML = d.by_type.length ? `<table><thead><tr><th>Type</th><th class="n">Runs</th><th class="n">Succeeded</th><th class="n">Partial</th><th class="n">Failed</th><th class="n">Cancelled</th><th class="n">Active</th><th class="n">Success rate</th><th class="n">Avg duration</th><th class="n">Posts</th><th class="n">Events</th><th class="n">Rate limits</th></tr></thead><tbody>
+    ${d.by_type.map((r) => { const done = r.succeeded + r.partial + r.failed; return `<tr><td><strong>${esc(r.type)}</strong></td><td class="n">${r.total}</td><td class="n">${r.succeeded}</td><td class="n">${r.partial}</td><td class="n">${r.failed}</td><td class="n">${r.cancelled}</td><td class="n">${r.active}</td>
+      <td class="n">${done ? Math.round(100 * r.succeeded / done) + "%" : "—"}</td><td class="n">${r.avg_seconds != null ? dur(new Date(0).toISOString(), new Date(r.avg_seconds * 1000).toISOString()) : "—"}</td><td class="n">${r.posts_fetched}</td><td class="n">${r.events_created}</td><td class="n">${r.rate_limits}</td></tr>`; }).join("")}</tbody></table>` : `<p class="muted">No jobs in this window.</p>`;
+  const max = Math.max(1, ...d.per_day.map((x) => x.jobs));
+  $("#ins-days-chart").innerHTML = d.per_day.length ? `<div class="daybars">${d.per_day.map((x) => `<div class="d" title="${x.day}: ${x.jobs} jobs, ${x.problems} failed/partial">
+      <span>${x.jobs}</span><div class="col" style="height:${Math.round(90 * x.jobs / max)}%"><div class="ok" style="flex:${x.jobs - x.problems}"></div><div class="pb" style="flex:${x.problems}"></div></div><span>${String(x.day).slice(5)}</span></div>`).join("")}</div>` : `<p class="muted">No jobs in this window.</p>`;
+  $("#ins-handles").innerHTML = d.problem_handles.length ? `<table><thead><tr><th>Org / handle</th><th class="n">Rate limited</th><th class="n">Failed</th><th>Last</th></tr></thead><tbody>
+    ${d.problem_handles.map((h) => `<tr><td>${esc(h.label)}<div class="muted" style="font-size:11px">${esc(h.last_detail ?? "")}</div></td><td class="n">${h.rate_limited}</td><td class="n">${h.failed}</td><td class="muted">${ago(h.last_seen)}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">No failing handles in this window.</p>`;
+}
+
+// ---------- endpoints (from OpenAPI) ----------
+let spec = null, selectedEp = null;
+async function loadEndpoints() {
+  if (!spec) { try { spec = await (await fetch("/openapi.json")).json(); } catch (e) { $("#ep-list").innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; } }
+  const f = $("#ep-filter").value.toLowerCase();
+  const eps = [];
+  for (const [path, ops] of Object.entries(spec.paths)) for (const [m, op] of Object.entries(ops)) eps.push({ path, m, op });
+  $("#ep-list").innerHTML = eps.filter((e) => !f || `${e.m} ${e.path} ${e.op.summary ?? ""}`.toLowerCase().includes(f))
+    .map((e) => `<div class="ep ${selectedEp === `${e.m} ${e.path}` ? "sel" : ""}" data-ep="${e.m} ${esc(e.path)}" title="${esc(e.op.summary ?? "")}"><span class="m m-${e.m}">${e.m.toUpperCase()}</span><span>${esc(e.path)}</span></div>`).join("");
+}
+$("#ep-filter").addEventListener("input", loadEndpoints);
+function sampleBody(op) {
+  const ref = op.requestBody?.content?.["application/json"]?.schema; if (!ref) return null;
+  const resolve = (s) => (s?.$ref ? spec.components.schemas[s.$ref.split("/").pop()] : s);
+  const s = resolve(ref);
+  if (s?.properties) { const o = {}; for (const [k, v] of Object.entries(s.properties)) { const r = resolve(v); o[k] = r.default ?? (r.type === "object" ? {} : r.type === "array" ? [] : r.type === "boolean" ? false : r.type === "integer" ? 0 : ""); } return o; }
+  return {};
+}
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-ep]"); if (!el) return;
+  selectedEp = el.dataset.ep; const [m, path] = selectedEp.split(" "); const op = spec.paths[path][m];
+  const params = op.parameters || [];
+  const body = sampleBody(op);
+  $("#ep-form").innerHTML = `
+    <h2><span><span class="m m-${m}">${m.toUpperCase()}</span> <span class="mono">${esc(path)}</span></span></h2>
+    ${op.description || op.summary ? `<pre style="background:none;border:0;padding:0;margin-bottom:10px;max-height:none" class="muted">${esc((op.description || op.summary).trim())}</pre>` : ""}
+    ${params.map((p) => `<label class="f">${esc(p.name)} <span>(${p.in}${p.required ? ", required" : ""}${p.schema?.type ? `, ${p.schema.type}` : ""})</span>
+      <input data-param="${esc(p.name)}" data-in="${p.in}" value="${esc(p.schema?.default ?? "")}"></label>`).join("")}
+    ${body !== null || m === "post" ? `<label class="f">JSON body<textarea id="ep-body" spellcheck="false">${esc(body !== null ? JSON.stringify(body, null, 2) : "")}</textarea></label>` : ""}
+    <div class="row"><button class="btn primary" id="ep-send">Send</button><span class="muted" id="ep-meta"></span></div>
+    <div id="ep-curl"></div>
+    <pre id="ep-out" style="margin-top:10px" class="hidden"></pre>`;
+  epCurl();
+  loadEndpoints();
+});
+function epRequest() {
+  const [m, tpl] = selectedEp.split(" "); let path = tpl; const q = new URLSearchParams();
+  for (const i of document.querySelectorAll("[data-param]")) {
+    if (i.dataset.in === "path") path = path.replace(`{${i.dataset.param}}`, i.value ? encodeURIComponent(i.value) : i.dataset.param.toUpperCase());
+    else if (i.dataset.in === "query" && i.value !== "") q.set(i.dataset.param, i.value);
+  }
+  let body; const raw = $("#ep-body")?.value.trim();
+  if (raw) { try { body = JSON.parse(raw); } catch (err) { return { m, error: err.message }; } }
+  return { m, url: path + (q.toString() ? `?${q}` : ""), body };
+}
+function epCurl() {
+  const r = epRequest(); const el = $("#ep-curl"); if (!el) return;
+  el.innerHTML = r.error ? `<p class="muted" style="margin-top:8px">Fix the JSON body to see the curl command.</p>` : curlBlock(curlFor(r.m, r.url, r.body));
+}
+document.addEventListener("input", (e) => { if (e.target.closest("#ep-form")) epCurl(); });
+document.addEventListener("click", async (e) => {
+  if (e.target.id !== "ep-send") return;
+  const req = epRequest();
+  if (req.error) return toast(`Body is not valid JSON: ${req.error}`, true);
+  const { m, url, body } = req;
+  const r = await api(m.toUpperCase(), url, body);
+  $("#ep-meta").innerHTML = `${badge(r.ok ? "ok" : "error")} ${r.status} · ${r.ms} ms · <span class="mono">${esc(m.toUpperCase())} ${esc(url)}</span>`;
+  const out = $("#ep-out"); out.classList.remove("hidden"); out.textContent = typeof r.data === "string" ? r.data : JSON.stringify(r.data, null, 2);
+});
+
+// ---------- refresh loop ----------
+let busy = false;
+async function refresh() {
+  if (busy) return; busy = true;
+  try {
+    if (tab === "overview") await loadOverview();
+    else if (tab === "jobs") await loadJobs();
+    else if (tab === "insights") await loadInsights();
+    else if (tab === "endpoints") await loadEndpoints();
+    else if (tab === "curl") renderRecipes();
+    if (tab !== "overview") get("/api/").then((h) => setHealth(true, `${h.service} ${h.version}`)).catch((e) => setHealth(false, e.message));
+  } finally { busy = false; }
+}
+setInterval(() => { if (tab !== "endpoints" && tab !== "curl" && !document.hidden) refresh(); }, 3000);
+show(tab);
+</script>
+</body>
+</html>

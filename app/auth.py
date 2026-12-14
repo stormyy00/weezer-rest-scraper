@@ -124,3 +124,15 @@ async def verify_token(
     except Exception as e:
         logger.error("[AUTH] Token verification failed unexpectedly: %s", e)
         raise HTTPException(status_code=401, detail="Token verification failed")
+
+
+async def require_admin(payload: dict = Depends(verify_token)) -> dict:
+    """FastAPI dependency: a verified token whose user has role 'admin'.
+
+    Better Auth's JWT plugin puts the user object in the payload, so `role`
+    is the same field weezer's admin middleware checks.
+    """
+    if payload.get("role") != "admin":
+        logger.warning("[AUTH] Request rejected — sub=%s is not an admin", payload.get("sub"))
+        raise HTTPException(status_code=403, detail="Admin role required")
+    return payload

@@ -1,6 +1,6 @@
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
-from datetime import datetime
+from typing import Dict, List, Optional
 import logging
 
 from app.config import Config
@@ -10,40 +10,53 @@ logger = logging.getLogger(__name__)
 # Global scheduler instance
 scheduler = BackgroundScheduler()
 
-def run_agent_pipeline():
-    """
-    Main agent pipeline - imports here to avoid circular dependencies
-    """
-    from app.agent import execute_full_pipeline
+# Scheduled entries create tracked jobs; the job runner does the actual work.
+SCHEDULED_JOBS = {
+    "agent_pipeline": {
+        "name": "Instagram scrape + LLM pipeline",
+        "job_type": "instagram",
+        "params": {"run_pipeline": True},
+        "trigger": lambda: IntervalTrigger(hours=Config.SCHEDULER_INTERVAL_HOURS),
+        "interval": f"every {Config.SCHEDULER_INTERVAL_HOURS}h",
+    },
+    "org_discovery": {
+        "name": "HighlanderLink organization discovery",
+        "job_type": "highlanderlink",
+        "params": {"discover_new": True, "rescrape_missing": []},
+        "trigger": lambda: IntervalTrigger(days=7),
+        "interval": "every 7 days",
+    },
+}
 
-    logger.info("=== Scheduled agent pipeline starting ===")
+
+def enqueue_scheduled(schedule_id: str, trigger: str = "schedule") -> Optional[dict]:
+    """Create a tracked job for a scheduled entry, unless one of that type is already active."""
+    from app.jobs import store
+    from app.jobs.runner import enqueue
+
+    spec = SCHEDULED_JOBS[schedule_id]
     try:
-        result = execute_full_pipeline()
-        logger.info(f"=== Scheduled pipeline complete: {result} ===")
+        if store.has_active_job(spec["job_type"]):
+            logger.info(f"Skipping scheduled '{schedule_id}': a {spec['job_type']} job is already active")
+            return None
+        job = enqueue(spec["job_type"], dict(spec["params"]), trigger=trigger)
+        logger.info(f"Scheduled '{schedule_id}' queued job {job['id']}")
+        return job
     except Exception as e:
-        logger.error(f"Scheduled pipeline failed: {e}", exc_info=True)
+        logger.error(f"Scheduled '{schedule_id}' could not queue a job: {e}", exc_info=True)
+        return None
+
+
+def run_agent_pipeline():
+    enqueue_scheduled("agent_pipeline")
 
 
 def run_org_discovery():
-    """
-    Scheduled organization discovery job
-    """
-    from app.ingest.highlanderlink import discover_instagram_handles
-    from app.memory import add_discovered_org
+    enqueue_scheduled("org_discovery")
 
-    logger.info("=== Scheduled org discovery starting ===")
-    try:
-        discovered = discover_instagram_handles()
 
-        # Add to memory with "pending" status
-        for org in discovered:
-            add_discovered_org(org.to_dict())
+_FUNCS = {"agent_pipeline": run_agent_pipeline, "org_discovery": run_org_discovery}
 
-        with_instagram = [o for o in discovered if o.instagram_handle]
-        logger.info(f"Discovery complete: {len(discovered)} orgs, {len(with_instagram)} with Instagram")
-
-    except Exception as e:
-        logger.error(f"Scheduled discovery failed: {e}", exc_info=True)
 
 def start_scheduler():
     """Start the background scheduler"""
@@ -51,29 +64,18 @@ def start_scheduler():
         logger.warning("Scheduler already running")
         return
 
-    # Job 1: Instagram pipeline (every 24 hours)
-    scheduler.add_job(
-        func=run_agent_pipeline,
-        trigger=IntervalTrigger(hours=Config.SCHEDULER_INTERVAL_HOURS),
-        id='agent_pipeline',
-        name='Instagram Event Extraction Pipeline',
-        replace_existing=True
-    )
-
-    # Job 2: Organization discovery (weekly)
-    scheduler.add_job(
-        func=run_org_discovery,
-        trigger=IntervalTrigger(days=7),
-        id='org_discovery',
-        name='HighlanderLink Organization Discovery',
-        replace_existing=True
-        # Note: Will run weekly starting from first scheduled time (not immediately on startup)
-    )
+    for schedule_id, spec in SCHEDULED_JOBS.items():
+        scheduler.add_job(
+            func=_FUNCS[schedule_id],
+            trigger=spec["trigger"](),
+            id=schedule_id,
+            name=spec["name"],
+            replace_existing=True,
+        )
 
     scheduler.start()
-    logger.info(
-        f"Scheduler started with 2 jobs: instagram_pipeline ({Config.SCHEDULER_INTERVAL_HOURS}h), org_discovery (weekly)"
-    )
+    logger.info(f"Scheduler started with {len(SCHEDULED_JOBS)} jobs")
+
 
 def stop_scheduler():
     """Stop the background scheduler"""
@@ -83,19 +85,40 @@ def stop_scheduler():
     scheduler.shutdown()
     logger.info("Scheduler stopped")
 
-def get_scheduler_status() -> dict:
-    """Get scheduler status and next run time"""
-    if not scheduler.running:
-        return {"running": False}
 
-    jobs = scheduler.get_jobs()
-    if not jobs:
-        return {"running": True, "jobs": []}
-
-    job = jobs[0]
+def _describe(job) -> Dict:
+    spec = SCHEDULED_JOBS.get(job.id, {})
     return {
-        "running": True,
-        "job_id": job.id,
+        "id": job.id,
+        "name": job.name,
+        "job_type": spec.get("job_type"),
+        "interval": spec.get("interval"),
+        "paused": job.next_run_time is None,
         "next_run_time": job.next_run_time.isoformat() if job.next_run_time else None,
-        "interval_hours": Config.SCHEDULER_INTERVAL_HOURS
     }
+
+
+def list_scheduled_jobs() -> List[Dict]:
+    if not scheduler.running:
+        return []
+    return [_describe(job) for job in scheduler.get_jobs()]
+
+
+def get_scheduler_status() -> dict:
+    """Scheduler status with every scheduled job (not just the first)."""
+    return {
+        "running": scheduler.running,
+        "interval_hours": Config.SCHEDULER_INTERVAL_HOURS,
+        "jobs": list_scheduled_jobs(),
+    }
+
+
+def pause_scheduled(schedule_id: str) -> Dict:
+    """Pause a schedule. Note: pauses are in memory and reset when the scraper restarts."""
+    job = scheduler.pause_job(schedule_id)
+    return _describe(job)
+
+
+def resume_scheduled(schedule_id: str) -> Dict:
+    job = scheduler.resume_job(schedule_id)
+    return _describe(job)
