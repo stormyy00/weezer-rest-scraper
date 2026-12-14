@@ -1,7 +1,6 @@
 """
 Cloudflare R2 Storage operations
 """
-import os
 import boto3
 from botocore.client import Config as BotoConfig
 import httpx
@@ -166,7 +165,7 @@ class R2Storage:
         try:
             self.client.head_object(Bucket=self.bucket_name, Key=key)
             return True
-        except:
+        except Exception:
             return False
 
     def _get_public_url(self, key: str) -> str:

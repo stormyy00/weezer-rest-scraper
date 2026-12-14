@@ -232,11 +232,11 @@ class EventExtractor:
                 import re
                 repaired = re.sub(r',(\s*[}\]])', r'\1', result_text)
                 extracted_batch = json.loads(repaired)
-                logger.info(f"Successfully repaired JSON by removing trailing commas")
+                logger.info("Successfully repaired JSON by removing trailing commas")
 
                 # Continue with validation
                 if not isinstance(extracted_batch, list):
-                    logger.error(f"Repaired response is not an array")
+                    logger.error("Repaired response is not an array")
                     return ([None] * batch_size, [None] * batch_size)
 
                 # Process with repaired data (reuse validation logic)

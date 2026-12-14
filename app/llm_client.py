@@ -2,7 +2,7 @@
 LLM client with automatic fallback support for OpenRouter and Gemini
 """
 import logging
-from typing import Optional, List, Dict, Any
+from typing import Optional
 import time
 from google import genai
 from openai import OpenAI

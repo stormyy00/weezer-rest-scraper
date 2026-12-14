@@ -22,3 +22,25 @@ dependencies = [
     "python-dotenv>=1.2.1",
     "PyJWT[crypto]>=2.8.0",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.8",
+]
+
+[tool.ruff]
+target-version = "py313"
+
+[tool.ruff.lint]
+# Start with real-bug checks only (pyflakes + syntax/import errors). Widen once the
+# codebase is formatted; enabling everything now would mean reformatting 20+ files.
+select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# routes are imported after the app and middleware are set up
+"main.py" = ["E402"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

@@ -119,3 +119,5 @@ with `in_app = false` mutes that kind.
 # Needs a throwaway Postgres with weezer's schema applied (bun run db:push there)
 TEST_DATABASE_URL=postgresql://... uv run pytest tests
 ```
+
+CI (`.github/workflows/ci.yml`) runs `ruff check .` and the tests on every PR and on pushes to `main`. The test job starts a Postgres 16 container and builds the schema from weezer's Drizzle files with `drizzle-kit push`.

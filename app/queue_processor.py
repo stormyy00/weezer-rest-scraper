@@ -2,7 +2,6 @@
 Queue-based post processor with rate limiting and retry logic
 """
 import logging
-import time
 from typing import Dict, Any, Optional, List
 from datetime import datetime
 
@@ -100,7 +99,6 @@ class QueueProcessor:
             for post in pending_posts:
                 try:
                     stats["processed"] += 1
-                    post_id = post["id"]
 
                     # Track which handle(s) this post belongs to
                     if post.get("handle"):
@@ -175,7 +173,7 @@ class QueueProcessor:
             vision_results_batch = [[] for _ in posts]
 
             # Step 3: Batch event extraction
-            logger.info(f"  - Extracting events with batched LLM call")
+            logger.info("  - Extracting events with batched LLM call")
 
             # Format posts_data for batch extractor
             posts_data = []
@@ -384,7 +382,7 @@ class QueueProcessor:
             #     raise TransientError(f"Vision interpretation failed: {e}")
 
             # Step 3: Event extraction
-            logger.info(f"  - Extracting event data with LLM")
+            logger.info("  - Extracting event data with LLM")
             try:
                 event, evidence = extract_event_from_post(post, ocr_texts, vision_results, upload_to_r2=False)
             except RateLimitError as e:
@@ -428,7 +426,7 @@ class QueueProcessor:
                 return True
 
             # Step 5: Upload images to R2 (only for non-duplicates)
-            logger.info(f"  - Uploading flyer images to R2")
+            logger.info("  - Uploading flyer images to R2")
             from app.storage import upload_flyer_to_r2
             r2_image_urls = []
             for img_url in post.get("media_urls", []):

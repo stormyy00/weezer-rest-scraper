@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      weezer_ref:
+        description: "weezer branch/tag to take the DB schema from"
+        required: false
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # The DB schema lives in weezer (Drizzle). The jobs/alerts tables are only on
+  # feature/admin-jobs-alerts until weezer PR #18 reaches dev; switch this to
+  # `dev` once it merges.
+  WEEZER_REF: ${{ inputs.weezer_ref || 'feature/admin-jobs-alerts' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: astral-sh/ruff-action@v3
+        with:
+          args: check .
+
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: weezer_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/weezer_test
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/weezer_test
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Check out weezer (owns the DB schema)
+        uses: actions/checkout@v5
+        with:
+          repository: stormyy00/weezer
+          ref: ${{ env.WEEZER_REF }}
+          path: weezer
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+
+      # drizzle-kit push builds the DB straight from weezer's Drizzle schema files,
+      # the same way the real DB is kept up to date. (The committed SQL migrations
+      # lag behind the schema, so applying them gives the wrong raw_posts columns.)
+      - name: Apply weezer schema
+        working-directory: weezer
+        run: |
+          bun install --frozen-lockfile
+          bunx drizzle-kit push --dialect=postgresql --schema=./src/db/schemas \
+            --url="$DATABASE_URL" --force
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+
+      - name: Install dependencies
+        run: uv sync --group dev
+
+      - name: Run tests
+        run: uv run pytest -v
