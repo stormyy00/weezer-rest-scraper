@@ -113,6 +113,15 @@ handle that was refused (that handle is retried, not skipped) and it resumes on 
 `job_partial`, `job_failed`, `rate_limited`, `job_blocked`. A row in `notification_rules`
 with `in_app = false` mutes that kind.
 
+### Test console
+
+Open `http://localhost:8000/console` to try every endpoint (the list comes from
+`/openapi.json`), start jobs, watch a job's live log and items, use the schedule
+controls, and see insights (success rate, average duration and rate limits by job
+type, and the handles that keep failing). The page has no login. When
+`AUTH_ENABLED=true`, paste a bearer token in its header. Set `ENABLE_CONSOLE=false`
+to hide it.
+
 ### Tests
 
 ```bash

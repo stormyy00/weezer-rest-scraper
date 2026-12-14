@@ -69,6 +69,9 @@ class Config:
         int(x) for x in os.getenv("INSTAGRAM_COOLDOWNS", "900,1800,3600").split(",") if x.strip()
     ]
 
+    # Test console at /console (static page; API calls still use /api auth)
+    ENABLE_CONSOLE: bool = os.getenv("ENABLE_CONSOLE", "true").lower() == "true"
+
     # Job runner
     JOB_POLL_SECONDS: float = float(os.getenv("JOB_POLL_SECONDS", "5"))
     # POST /api/clear wipes every table; off unless explicitly enabled (local testing only)

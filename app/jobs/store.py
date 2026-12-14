@@ -247,3 +247,58 @@ def get_job_alerts(job_id: str) -> List[Dict[str, Any]]:
     return execute_query(
         "SELECT * FROM alerts WHERE job_id = %s ORDER BY created_at DESC", (job_id,)
     )
+
+
+# ------------------------------------------------------------ insights ----
+def list_alerts(limit: int = 50) -> List[Dict[str, Any]]:
+    return execute_query("SELECT * FROM alerts ORDER BY created_at DESC LIMIT %s", (limit,))
+
+
+def job_insights(days: int = 7) -> Dict[str, Any]:
+    """Aggregates for the test console: outcomes, durations, rate limits, problem handles."""
+    by_type = execute_query(
+        """
+        SELECT type,
+               COUNT(*)::int AS total,
+               COUNT(*) FILTER (WHERE status = 'succeeded')::int AS succeeded,
+               COUNT(*) FILTER (WHERE status = 'partial')::int AS partial,
+               COUNT(*) FILTER (WHERE status = 'failed')::int AS failed,
+               COUNT(*) FILTER (WHERE status = 'cancelled')::int AS cancelled,
+               COUNT(*) FILTER (WHERE status IN ('queued','running','paused'))::int AS active,
+               ROUND(AVG(EXTRACT(EPOCH FROM finished_at - started_at))
+                     FILTER (WHERE finished_at IS NOT NULL AND started_at IS NOT NULL))::int AS avg_seconds,
+               SUM(COALESCE((counts->>'posts_fetched')::int, 0))::int AS posts_fetched,
+               SUM(COALESCE((counts->>'events_created')::int, 0))::int AS events_created,
+               SUM(COALESCE((counts->>'rate_limits')::int, 0))::int AS rate_limits
+        FROM scrape_jobs
+        WHERE created_at > NOW() - make_interval(days => %s)
+        GROUP BY type ORDER BY type
+        """,
+        (days,),
+    )
+    problem_handles = execute_query(
+        """
+        SELECT COALESCE(label, entity_id) AS label,
+               COUNT(*) FILTER (WHERE action = 'rate_limited')::int AS rate_limited,
+               COUNT(*) FILTER (WHERE action = 'failed')::int AS failed,
+               MAX(created_at) AS last_seen,
+               (ARRAY_AGG(detail ORDER BY created_at DESC))[1] AS last_detail
+        FROM scrape_job_items
+        WHERE kind = 'organization' AND action IN ('rate_limited', 'failed')
+          AND created_at > NOW() - make_interval(days => %s)
+        GROUP BY 1 ORDER BY (COUNT(*)) DESC LIMIT 15
+        """,
+        (days,),
+    )
+    per_day = execute_query(
+        """
+        SELECT DATE(created_at AT TIME ZONE 'America/Los_Angeles') AS day,
+               COUNT(*)::int AS jobs,
+               COUNT(*) FILTER (WHERE status IN ('failed','partial'))::int AS problems
+        FROM scrape_jobs
+        WHERE created_at > NOW() - make_interval(days => %s)
+        GROUP BY 1 ORDER BY 1
+        """,
+        (days,),
+    )
+    return {"days": days, "by_type": by_type, "problem_handles": problem_handles, "per_day": per_day}

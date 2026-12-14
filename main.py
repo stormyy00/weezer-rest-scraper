@@ -61,6 +61,25 @@ async def health_check():
     return {"status": "healthy", "service": "Highlander Events API", "version": "0.1.0"}
 
 
+# Test console: a single static page for trying endpoints and watching jobs.
+# The page itself has no auth; the API calls it makes go through the normal
+# /api auth (paste a token in the page header when AUTH_ENABLED=true).
+# Set ENABLE_CONSOLE=false to hide it in production.
+from pathlib import Path
+from fastapi.responses import FileResponse
+
+_CONSOLE = Path(__file__).parent / "app" / "static" / "console.html"
+
+
+@app.get("/console", include_in_schema=False)
+async def console():
+    if not Config.ENABLE_CONSOLE:
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=404)
+    return FileResponse(_CONSOLE)
+
+
 # Import and mount protected routes
 from app import routes
 

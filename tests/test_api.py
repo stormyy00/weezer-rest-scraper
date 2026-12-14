@@ -71,3 +71,12 @@ def test_scheduler_lists_all_jobs_and_controls(client):
         assert client.post("/api/scheduler/nope/pause").status_code == 404
     finally:
         sch.stop_scheduler()
+
+
+def test_console_and_insights(client):
+    r = client.get("/console")
+    assert r.status_code == 200 and "Scraper console" in r.text
+    client.post("/api/jobs", json={"type": "retry"})
+    ins = client.get("/api/jobs/insights?days=7").json()
+    assert ins["by_type"][0]["type"] == "retry" and ins["by_type"][0]["active"] == 1
+    assert client.get("/api/alerts").json() == []

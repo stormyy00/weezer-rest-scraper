@@ -64,6 +64,17 @@ async def list_jobs(
     return store.list_jobs(status=status, job_type=type, limit=min(limit, 200), offset=offset)
 
 
+@router.get("/jobs/insights")
+async def job_insights(days: int = 7) -> Dict:
+    """Outcomes and durations by job type, rate limits, and handles that keep failing."""
+    return store.job_insights(days=max(1, min(days, 90)))
+
+
+@router.get("/alerts")
+async def list_alerts(limit: int = 50) -> List[Dict]:
+    return store.list_alerts(limit=min(limit, 200))
+
+
 @router.get("/jobs/runner")
 async def runner_status() -> Dict:
     return {"running": runner.running, "current_job_id": runner.current_job_id}
