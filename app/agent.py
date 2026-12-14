@@ -4,13 +4,8 @@ from datetime import datetime
 
 from app.config import Config
 from app.ingest.instagram import ingest_instagram_posts
-from app.extract.ocr import extract_ocr_text, OCRExtractor
-from app.extract.vision import interpret_flyer_images
-from app.extract.event_extractor import extract_event_from_post
-from app.dedupe import check_duplicate
+from app.extract.ocr import OCRExtractor
 from app.memory import (
-    get_all_raw_posts,
-    add_event,
     get_stats,
     update_organization_stats,
 )

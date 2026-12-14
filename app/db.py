@@ -2,7 +2,6 @@
 Database connection and operations for PostgreSQL
 """
 
-import os
 import psycopg
 from psycopg.rows import dict_row
 from contextlib import contextmanager

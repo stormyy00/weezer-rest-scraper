@@ -1,7 +1,7 @@
 from playwright.async_api import async_playwright, TimeoutError as PlaywrightTimeout
 from bs4 import BeautifulSoup
 from datetime import datetime
-from typing import List, Dict, Optional, Tuple, Set
+from typing import List, Dict, Optional, Set
 from dataclasses import dataclass, asdict
 import logging
 import re

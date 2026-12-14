@@ -128,3 +128,5 @@ to hide it.
 # Needs a throwaway Postgres with weezer's schema applied (bun run db:push there)
 TEST_DATABASE_URL=postgresql://... uv run pytest tests
 ```
+
+CI (`.github/workflows/ci.yml`) runs on every PR and on pushes to `main`: `ruff check .` and `pylint --errors-only`, then a build check (install with uv, compile and import the app, `uv build`). The DB tests above are local only.

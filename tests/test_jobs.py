@@ -3,7 +3,6 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.config import Config
 from app.db import execute_query, execute_update
 from app.exceptions import InstagramRateLimitError
 from app.jobs import store

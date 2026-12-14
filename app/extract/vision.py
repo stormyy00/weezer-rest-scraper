@@ -5,7 +5,6 @@ from typing import Optional, Dict
 import json
 import base64
 import requests
-import numpy as np
 import time
 
 from app.config import Config
