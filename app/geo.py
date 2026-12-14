@@ -52,13 +52,13 @@ UCR_BUILDINGS: dict[str, Tuple[float, float]] = {
 
     # Student Recreation Center (SRC)
     "src": (33.975216, -117.326981),
-    "student rec": (33.975216, -117.326981),
-    "student rec center": (33.975216, -117.326981),
-    "student recreation center": (33.975216, -117.326981),
-    "student recreational center": (33.975216, -117.326981),
-    "src north": (33.978888, -117.328153),
-    "src north mpr": (33.978888, -117.328153),
-    "src north mprc": (33.978888, -117.328153),
+    "student rec": (33.978225, -117.328180),
+    "student rec center": (33.978225, -117.328180),
+    "student recreation center": (33.978225, -117.328180),
+    "student recreational center": (33.978225, -117.328180),
+    "src north": (33.978857, -117.328497),
+    "src north mpr": (33.978857, -117.328497),
+    "src north mprc": (33.978857, -117.328497),
 
     # Bell Tower - iconic landmark
     "bell tower": (33.973329, -117.328167),
