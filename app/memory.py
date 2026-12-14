@@ -5,6 +5,7 @@ import uuid
 import json
 
 from app import db
+from app.geo import classify_and_geocode
 
 
 def json_serial(obj):
@@ -57,6 +58,9 @@ class Event:
     evidence: Dict  # Store raw extraction data for debugging
     sources: List[str]  # Source post IDs
     created_at: str  # When we extracted this
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    location_type: Optional[str] = None  # "on_campus" | "off_campus" | "virtual"
 
     def to_dict(self) -> Dict:
         return asdict(self)
@@ -161,6 +165,8 @@ def add_event(event: Event) -> None:
     # logger = logging.getLogger(__name__)
     # logger.info(f"Inserting event with organizations: {event_dict.get('organization', [])} -> org_ids: {org_ids}")
 
+    location_type, latitude, longitude = classify_and_geocode(event_dict.get("location"))
+
     db.insert_event(
         {
             "id": parsed_id,
@@ -176,6 +182,9 @@ def add_event(event: Event) -> None:
             "sources": json.dumps(event_dict.get("sources", []), default=json_serial),
             "confidence": json.dumps(event_dict.get("confidence", {}), default=json_serial),
             "evidence": json.dumps(evidence, default=json_serial),
+            "latitude": latitude,
+            "longitude": longitude,
+            "location_type": location_type,
             "created_at": event_dict.get("created_at"),
             "updated_at": event_dict.get("created_at"),
         }

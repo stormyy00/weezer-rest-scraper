@@ -452,12 +452,14 @@ def insert_event(event: Dict[str, Any]) -> str:
         INSERT INTO events (
             id, title, start_at, end_at, location, description,
             organization, organization_id, post_url, image_urls, sources,
-            confidence, evidence, created_at, updated_at
+            confidence, evidence, latitude, longitude, location_type,
+            created_at, updated_at
         ) VALUES (
             %(id)s, %(title)s, %(start_at)s::timestamptz, %(end_at)s::timestamptz,
             %(location)s, %(description)s, %(organization)s, %(organization_id)s,
             %(post_url)s, %(image_urls)s::jsonb, %(sources)s::jsonb,
             %(confidence)s::jsonb, %(evidence)s::jsonb,
+            %(latitude)s, %(longitude)s, %(location_type)s,
             COALESCE(%(created_at)s::timestamptz, NOW()),
             COALESCE(%(updated_at)s::timestamptz, NOW())
         )

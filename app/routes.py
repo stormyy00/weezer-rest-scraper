@@ -601,3 +601,80 @@ async def reset_post_status(post_id: str) -> Dict:
 
     logger.info(f"Reset post {post_id} to pending status")
     return {"success": True, "post_id": post_id, "new_status": "pending"}
+
+
+@router.post("/admin/geocode-backfill")
+async def geocode_backfill(scope: str = "upcoming") -> Dict:
+    """
+    Geocode events that don't yet have coordinates.
+
+    Query param `scope`:
+      - "upcoming" (default): only current or future events (end_at >= now,
+        or start_at >= now when end_at is null). Cheap and matches what the
+        map view actually shows.
+      - "all": every event with a non-null location and null location_type.
+    """
+    from app import db
+    from app.geo import classify_and_geocode
+
+    if scope == "all":
+        rows = db.execute_query(
+            """
+            SELECT id, location FROM events
+            WHERE location IS NOT NULL AND location_type IS NULL
+            """
+        )
+    else:
+        rows = db.execute_query(
+            """
+            SELECT id, location FROM events
+            WHERE location IS NOT NULL
+              AND location_type IS NULL
+              AND (
+                (end_at IS NOT NULL AND end_at >= NOW())
+                OR (end_at IS NULL AND start_at IS NOT NULL AND start_at >= NOW())
+              )
+            """
+        )
+
+    counts = {"on_campus": 0, "off_campus": 0, "virtual": 0}
+    for row in rows:
+        loc_type, lat, lng = classify_and_geocode(row["location"])
+        if loc_type is None:
+            continue
+        db.execute_update(
+            """
+            UPDATE events
+            SET latitude = %s, longitude = %s, location_type = %s, updated_at = NOW()
+            WHERE id = %s
+            """,
+            (lat, lng, loc_type, row["id"]),
+        )
+        counts[loc_type] += 1
+
+    total = sum(counts.values())
+    logger.info(
+        f"Geocode backfill ({scope}) complete: {total} events updated ({counts})"
+    )
+    return {"scope": scope, "examined": len(rows), "updated": total, "by_type": counts}
+
+
+@router.get("/admin/unmapped-locations")
+async def unmapped_locations() -> List[Dict]:
+    """
+    List location strings that classified as off_campus.
+
+    Useful for expanding the building dictionary in `app/geo.py`. Returns
+    distinct off-campus locations sorted by event count descending.
+    """
+    from app import db
+
+    return db.execute_query(
+        """
+        SELECT location, COUNT(*) AS count
+        FROM events
+        WHERE location_type = 'off_campus' AND location IS NOT NULL
+        GROUP BY location
+        ORDER BY count DESC, location ASC
+        """
+    )
