@@ -120,4 +120,4 @@ with `in_app = false` mutes that kind.
 TEST_DATABASE_URL=postgresql://... uv run pytest tests
 ```
 
-CI (`.github/workflows/ci.yml`) runs `ruff check .` and the tests on every PR and on pushes to `main`. The test job starts a Postgres 16 container and builds the schema from weezer's Drizzle files with `drizzle-kit push`.
+CI (`.github/workflows/ci.yml`) runs on every PR and on pushes to `main`: `ruff check .` and `pylint --errors-only`, then a build check (install with uv, compile and import the app, `uv build`). The DB tests above are local only.

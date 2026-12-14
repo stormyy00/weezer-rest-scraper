@@ -25,6 +25,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "pylint>=3.3",
     "pytest>=8.3",
     "ruff>=0.8",
 ]
